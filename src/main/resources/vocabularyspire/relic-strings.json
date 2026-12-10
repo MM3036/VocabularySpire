@@ -1,0 +1,93 @@
+{
+  "VocabularySpire:CET4Approval": {
+    "NAME": "四级的认可",
+    "FLAVOR": "abandon abandon abandon",
+    "DESCRIPTIONS": [
+      "战后可参加四级考试：抽奖成功使所选攻防 #b+1 ；记住不足 #b10 词且失败时 #r-1 。"
+    ]
+  },
+  "VocabularySpire:Chapter3": {
+    "NAME": "我已启动",
+    "FLAVOR": "有390了吧应该？",
+    "DESCRIPTIONS": [
+      "战后可参加四级考试：抽奖成功使所选攻防 #b+1 ；记住不足 #b10 词且失败时 #r-1 。 NL 每回合多抽 #b1 张牌，含首回合。"
+    ]
+  },
+  "VocabularySpire:Chapter4": {
+    "NAME": "四级的祝福",
+    "FLAVOR": "425",
+    "DESCRIPTIONS": [
+      "战后可参加四级考试：抽奖成功使所选攻防 #b+1 ；记住不足 #b10 词且失败时 #r-1 。 NL 每回合多抽 #b1 张牌，含首回合。 NL 每局 #b1 次死亡检查，最多 #b100 个已掌握词。正确率 #b80% / #b90% / 全对时，可按最大生命的 #b10% / #b20% / #b30% 复活。上限为0时无效。"
+    ]
+  },
+  "VocabularySpire:Chapter6": {
+    "NAME": "不败之地",
+    "FLAVOR": "加油孩子",
+    "DESCRIPTIONS": [
+      "战后可参加四级考试：抽奖成功使所选攻防 #b+1 ；记住不足 #b10 词且失败时 #r-1 。 NL 每回合多抽 #b1 张牌，含首回合。 NL 每局 #b1 次死亡检查，最多 #b100 个已掌握词。正确率 #b80% / #b90% / 全对时，可按最大生命的 #b10% / #b20% / #b30% 复活。上限为0时无效。 NL 战斗开始时获得 #b3 层 #y金属化 。"
+    ]
+  },
+  "VocabularySpire:Chapter9": {
+    "NAME": "稳了",
+    "FLAVOR": "哈巴德啦嘛嘿拉么嘿",
+    "DESCRIPTIONS": [
+      "战后可参加四级考试：抽奖成功使所选攻防 #b+1 ；记住不足 #b10 词且失败时 #r-1 。 NL 每回合多抽 #b1 张牌，含首回合。 NL 每局 #b1 次死亡检查，最多 #b100 个已掌握词。正确率 #b80% / #b90% / 全对时，可按最大生命的 #b10% / #b20% / #b30% 复活。上限为0时无效。 NL 战斗开始时获得 #b3 层 #y金属化 。 NL 战斗开始时获得 #b2 点 #y力量 。"
+    ]
+  },
+  "VocabularySpire:BeforeExam": {
+    "NAME": "重生回到考试前...",
+    "FLAVOR": "？钱怎么没跟着回来？？？",
+    "DESCRIPTIONS": [
+      "单词连续记住 #b3 次后掌握。首章全部掌握后进阶，并随章节完成保留累计效果。"
+    ]
+  },
+  "VocabularySpire:PigHead": {
+    "NAME": "猪头",
+    "FLAVOR": "还是比较适合我的",
+    "DESCRIPTIONS": [
+      "选择时立即获得 #b10 点最大生命值。 NL 每场战斗开始时获得 #b5 点 #y再生 ：回合结束时恢复对应生命，再生每回合减少 #b1 点。"
+    ]
+  },
+  "VocabularySpire:ScoreScroll": {
+    "NAME": "抢分卷",
+    "FLAVOR": "亲她 simultaneously",
+    "DESCRIPTIONS": [
+      "开局获得未升级 #y刀刃之舞 。 NL 主动追加 #b+5 并完成：累计 #b5 次获得未升级 #y早有准备 ， #b10 次升级两张赠卡， #b15 次且至少第二幕获得 #y袖剑 。 NL 袖剑后关闭主动追加，本局每房题量为设置的基础数值 #b+5 。"
+    ]
+  },
+  "VocabularySpire:SpaExam": {
+    "NAME": "你去spa",
+    "FLAVOR": "爷爷。",
+    "DESCRIPTIONS": [
+      "获得时进行两场各 #b10 词随机考试。合计记住不足 #b10 词，失去当前生命的 #r10% （向下取整）；超过 #b10 词，最大生命 #b+7 且不回血；恰好 #b10 词无奖惩。答题正常记录。"
+    ]
+  },
+  "VocabularySpire:ScoreGuide": {
+    "NAME": "提分秘籍",
+    "FLAVOR": "你吃口香糖吗？",
+    "DESCRIPTIONS": [
+      "火堆休息后可加练 #b15 词。记住正常记录；未记住不记错、不清零连续记忆、不扣生命上限。"
+    ]
+  },
+  "VocabularySpire:Notebook": {
+    "NAME": "单词本",
+    "FLAVOR": "似乎无穷无尽...",
+    "DESCRIPTIONS": [
+      "学了才知道（左键点击）。 NL 消耗 #b1 充能打开，最多 #b5 充能。 NL 背完一组、赢Boss或精英各充能 #b1 ，每赢两场普通战斗充能 #b1 。 NL 长按仅从本上隐藏，学习记录保留。"
+    ]
+  },
+  "VocabularySpire:ReverseRiver": {
+    "NAME": "逆流河",
+    "FLAVOR": "逆流河是没有尽头的，这是一种绝望",
+    "DESCRIPTIONS": [
+      "初始 #b1 充能。获得后每新掌握一整章充能 #b1 ，最多 #b3 。 NL 每场战前抽查 #b10 个已掌握词，有错失去 #r1 充能；低于0时失去本遗物。 NL 开战时，每点剩余充能给予 #b1 点 #y敏捷 。抽查记学习结果，但无生命奖惩。"
+    ]
+  },
+  "VocabularySpire:Realm": {
+    "NAME": "元境",
+    "FLAVOR": "知之为知之，不知为不知",
+    "DESCRIPTIONS": [
+      "战斗开始时获得 #b1 层 #y仪式 。"
+    ]
+  }
+}

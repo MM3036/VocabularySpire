@@ -1,0 +1,135 @@
+package vocabularyspire;
+
+import java.util.*;
+
+/** Independent relic slots, journal-first charges, and a mandatory pre-action battle gate. */
+final class RiverRealmController {
+    private final Overlay ui;
+    private final JourneyRunSave run;
+    private final RiverRealmGame game;
+    private final Random random;
+    private JourneyRunSave.State pending;
+    private Object boundPlayer, battleRoom, appliedRoom;
+    private long generation = -1, checkedVersion = -1;
+    private Course checkedCourse;
+    private String error, appliedBattle;
+    private boolean realmOpen, battleHere, battleRequested;
+    RiverRealmController(Overlay ui, JourneyRunSave run, RiverRealmGame game, Random random) {
+        this.ui = ui; this.run = run; this.game = game; this.random = random; ui.riverRealm = this;
+    }
+    private JourneyRunSave.State state() { return pending == null ? run.state() : pending; }
+    RiverState river() { return RiverState.of(state()); }
+    RiverReview review() { return river().review; }
+    String error() { return error; }
+    boolean inRealm() { return realmOpen; }
+    int completedGroups() { return RiverState.completed(ui.course(),ui.progress()).size(); }
+    boolean ownsFlow() { return error != null || realmOpen || battleHere && review() != null && review().active(); }
+    void reset() {
+        pending = null; boundPlayer = battleRoom = appliedRoom = null; appliedBattle = error = null;
+        generation = checkedVersion = -1; checkedCourse = null; realmOpen = battleHere = battleRequested = false; ui.closeRiverRealm();
+    }
+    private void commit(JourneyRunSave.State next) throws Exception { pending = next; run.commit(next); pending = null; }
+    void tick() {
+        if (error != null || ui.learningEnded()) return;
+        try {
+            if (game.player() == null) return;
+            if (boundPlayer != game.player() || generation != run.loadGeneration()) {
+                boundPlayer = game.player(); generation = run.loadGeneration(); checkedVersion = -1; checkedCourse = null;
+                appliedBattle = null; appliedRoom = null; battleHere = false; realmOpen = false;
+            }
+            syncGroups(); inventory();
+            RiverReview review = review();
+            if (review != null && review.active() && review.battleKey.equals(game.battleKey())) {
+                battleHere = true; ui.openRiverCheck();
+            }
+            if (realmOpen) { awardRealm(); ui.openRealm(); }
+        } catch (Exception | LinkageError e) { fail(e); }
+    }
+    private void syncGroups() throws Exception {
+        if (checkedCourse == ui.course() && checkedVersion == ui.progress().revision()) return;
+        JourneyRunSave.State next = run.copy(); RiverState r = RiverState.of(next); boolean before = r.claimed;
+        if (r.update(RiverState.completed(ui.course(),ui.progress()))) {
+            commit(next);
+            ui.notice = !before ? "获得“逆流河”，初始1充能" : "新章节完整掌握，逆流河充能 " + river().charges + "/3";
+        }
+        checkedCourse = ui.course(); checkedVersion = ui.progress().revision();
+    }
+    private void inventory() throws Exception {
+        if (river().claimed) game.river(river().owned,river().charges);
+        if (river().realm) game.realm();
+    }
+    void beginBattle(Object room) {
+        if (ui.learningEnded()) return;
+        battleRoom = room; battleRequested = true;
+        try {
+            if (game.player() == null || error != null) return;
+            if (ui.journey != null) ui.journey.prepareRoom();
+            tick(); if (error != null) return;
+            battleRoom = room;
+            if (!river().owned && (review() == null || !review().battleKey.equals(game.battleKey()))) { battleRequested = false; return; }
+            if (review() == null || !review().battleKey.equals(game.battleKey())) {
+                JourneyRunSave.State next = run.copy(); RiverState r = RiverState.of(next);
+                r.review = RiverReview.create(game.battleKey(),ui.course(),ui.progress(),random); commit(next);
+            }
+            battleHere = true;
+            if (review().active()) ui.openRiverCheck(); else applyDexterity();
+        } catch (Exception | LinkageError e) { fail(e); }
+    }
+    void answer(boolean yes) {
+        if (error != null || review() == null || !"QUESTIONS".equals(review().stage) || review().finished()) return;
+        try {
+            JourneyRunSave.State next = run.copy(); RiverState r = RiverState.of(next);
+            r.review.answer(ui.progress(),next,yes); r.settle(); commit(next);
+            settleGrades(); inventory(); ui.riverChanged();
+        } catch (Exception | LinkageError e) { fail(e); }
+    }
+    private void settleGrades() throws Exception {
+        if (review() == null) return;
+        review().replay(ui.progress()); ui.storage.saveProgress(ui.progress()); ui.refreshLearning();
+    }
+    void finish() {
+        if (error != null || review() == null || !"RESULT".equals(review().stage)) return;
+        try {
+            JourneyRunSave.State next = run.copy(); RiverState.of(next).review.stage = "DONE"; commit(next);
+            applyDexterity(); battleRequested = false; ui.closeRiverRealm();
+        } catch (Exception | LinkageError e) { fail(e); }
+    }
+    private void applyDexterity() throws Exception {
+        if (review() == null || !"DONE".equals(review().stage)) return;
+        String key = game.battleKey();
+        // A later inventory/save retry outside this combat must not replay its buff.
+        if (!review().battleKey.equals(key)) return;
+        if (key.equals(appliedBattle) && battleRoom == appliedRoom) return;
+        if (river().owned) game.dexterity(Math.max(0,river().charges));
+        appliedBattle = key; appliedRoom = battleRoom;
+    }
+    boolean enterRealm() {
+        if (ui.learningEnded()) return false;
+        try {
+            if (game.player() == null || !game.finalCampfire() || !ui.canEnterRealm()) return false;
+            realmOpen = true; awardRealm(); ui.openRealm(); return true;
+        } catch (Exception | LinkageError e) { realmOpen = true; fail(e); return true; }
+    }
+    private void awardRealm() throws Exception {
+        if (!river().realm && completedGroups() >= 16 && river().owned && game.hasRelic(RiverRelic.ID)) {
+            JourneyRunSave.State next = run.copy(); RiverState.of(next).realm = true; commit(next);
+        }
+        inventory();
+    }
+    void leaveRealm() { if (error == null) { realmOpen = false; ui.closeRiverRealm(); } }
+    void retry() {
+        try {
+            if (pending != null) { JourneyRunSave.State next = pending; pending = null; commit(next); }
+            error = null; settleGrades(); syncGroups(); inventory();
+            if (battleRequested && (review() == null || !review().battleKey.equals(game.battleKey()))) { beginBattle(battleRoom); if (error != null) return; }
+            if (realmOpen) { awardRealm(); ui.openRealm(); }
+            else if (review() != null && review().active()) { battleHere = true; ui.openRiverCheck(); ui.riverChanged(); }
+            else { applyDexterity(); ui.closeRiverRealm(); }
+        } catch (Exception | LinkageError e) { fail(e); }
+    }
+    void uiFailure(Throwable e) { fail(e); }
+    private void fail(Throwable e) {
+        VocabularySpire.log("river / realm",e); error = "遗物进度暂未保存或结算完成，请检查可用空间后重试。\n" + e.getClass().getSimpleName();
+        if (realmOpen) ui.openRealm(); else ui.openRiverCheck();
+    }
+}
