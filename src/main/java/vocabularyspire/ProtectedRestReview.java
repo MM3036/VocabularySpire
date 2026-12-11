@@ -15,11 +15,12 @@ public final class ProtectedRestReview {
     public ArrayList<Success> successes = new ArrayList<Success>();
     public boolean active() { return !"DONE".equals(stage); }
     public void start(Course course, MasteryProgress progress, Random random) {
-        if (!"PROMPT".equals(stage)) return;
+        if (!"PROMPT".equals(stage) || finishIfEmpty(course)) return;
         stage = "QUESTIONS"; next(course, progress, random);
     }
     public void answer(Course course, MasteryProgress progress, boolean remembered, Random random) {
         if (!"QUESTIONS".equals(stage) || answered >= TARGET || current == null) throw new IllegalStateException("当前不能复习");
+        if (finishIfEmpty(course)) return;
         MasteryProgress updated = MasteryProgress.from(progress.properties());
         updated.reviewMode(progress.reviewMode());
         if (remembered) {
@@ -29,6 +30,16 @@ public final class ProtectedRestReview {
         }
         answered++; lastKey = current.key; current = null;
         if (answered == TARGET) stage = "RESULT"; else next(course, updated, random);
+    }
+    void finish() {
+        stage = "DONE";
+        current = null;
+        bag.clear();
+    }
+    private boolean finishIfEmpty(Course course) {
+        if (course.totalWords != 0) return false;
+        finish();
+        return true;
     }
     private void next(Course course, MasteryProgress progress, Random random) {
         LinkedHashMap<String, Word> eligible = new LinkedHashMap<String, Word>();

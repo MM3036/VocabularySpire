@@ -16,6 +16,7 @@ final class DesktopFiles {
     }
     static final class Request {
         private volatile boolean cancelled;
+        volatile boolean importMayBeBehind;
         private Runnable close;
         boolean cancelled() { return cancelled; }
         synchronized void onClose(Runnable action) {
@@ -80,6 +81,7 @@ final class DesktopFiles {
         }
     }
     synchronized boolean pending() { return request != null; }
+    synchronized boolean importMayBeBehind() { return request != null && request.importMayBeBehind; }
     synchronized Result poll() {
         if (result == null) return null;
         Result ready = result; result = null; request = null; return ready;

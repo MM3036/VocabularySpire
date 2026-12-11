@@ -4037,6 +4037,9 @@ public final class Overlay {
                0.95F,
                this.palette.TEXT
             );
+            if (this.desktopFiles != null && this.desktopFiles.importMayBeBehind()) {
+               this.label(var1, "若文件窗口被游戏遮住，请按 Alt+Tab 切换。", -110.0F, 980.0F, 0.72F, this.palette.MUTED);
+            }
          } else if (this.mode != Overlay.Mode.ROOM_CHOICE) {
             if (this.mode == Overlay.Mode.PARTS) {
                String var266 = this.catalog.parts.size()

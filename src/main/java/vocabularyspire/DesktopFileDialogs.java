@@ -5,11 +5,21 @@ import java.awt.EventQueue;
 import java.awt.FileDialog;
 import java.awt.Frame;
 import java.io.File;
+import java.util.Locale;
 import javax.swing.JOptionPane;
 
 /** Loaded by reflection only after the desktop/Amethyst check. Never opened on the game thread. */
 public final class DesktopFileDialogs implements DesktopFiles.Dialogs {
     @Override public File select(final boolean save, final File initial, final DesktopFiles.Request request) throws Exception {
+        if (!save && System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
+            try {
+                return WindowsImportDialog.select(initial, request);
+            } catch (Exception | LinkageError e) {
+                if (request.cancelled()) return null;
+                request.importMayBeBehind = true;
+                VocabularySpire.log("owned Windows import dialog unavailable; using AWT", e);
+            }
+        }
         final File[] selected = {null};
         EventQueue.invokeAndWait(new Runnable() {
             @Override public void run() {
@@ -18,13 +28,9 @@ public final class DesktopFileDialogs implements DesktopFiles.Dialogs {
                 final FileDialog dialog = new FileDialog((Frame) null,
                         save ? "保存 VocabularySpire 学习记录 CSV" : "选择词表文件（TXT / TSV / CSV / ZIP）",
                         save ? FileDialog.SAVE : FileDialog.LOAD);
-                // The game is rendered by GLFW and may otherwise remain above an
-                // ownerless AWT dialog, making the button appear to do nothing.
                 dialog.setAlwaysOnTop(true);
                 if (directory != null) dialog.setDirectory(directory.getAbsolutePath());
                 if (save) dialog.setFile(initial.getName());
-                // The OS owns modality and focus; do not create a second Swing top-level
-                // window beside the game's GLFW window.
                 request.onClose(() -> EventQueue.invokeLater(dialog::dispose));
                 try {
                     if (!request.cancelled()) {

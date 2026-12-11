@@ -41,6 +41,7 @@ final class ChallengeController {
             ensureScrollGift();
             ensureWristBlade();
             if (syncGrades) settleGrades();
+            if (activeHere && review() != null && finishEmptyReview()) return;
             if (ownsFlow()) ui.openChallenge();
         } catch (Exception | LinkageError e) { fail(e); }
     }
@@ -67,22 +68,31 @@ final class ChallengeController {
     void startReview() {
         if (error != null || review() == null || !"PROMPT".equals(review().stage)) return;
         try {
+            if (finishEmptyReview()) return;
             JourneyRunSave.State next = run.copy(); next.restReview.healthRules = ui.storage.healthRules.copy(); next.restReview.start(ui.course(), ui.progress(), random); commit(next);
             ui.challengeChanged();
         } catch (Exception | LinkageError e) { fail(e); }
     }
     void declineReview() { finishReview("PROMPT"); }
     void closeResult() { finishReview("RESULT"); }
+    private boolean finishEmptyReview() {
+        if (ui.course().totalWords != 0) return false;
+        String stage = review().stage;
+        if (!"PROMPT".equals(stage) && !"QUESTIONS".equals(stage)) return false;
+        finishReview(stage);
+        return true;
+    }
     private void finishReview(String expected) {
         if (error != null || review() == null || !expected.equals(review().stage)) return;
         try {
-            JourneyRunSave.State next = run.copy(); next.restReview.stage = "DONE"; commit(next);
+            JourneyRunSave.State next = run.copy(); next.restReview.finish(); commit(next);
             activeHere = false; ui.closeChallenge();
         } catch (Exception | LinkageError e) { fail(e); }
     }
     void answer(boolean remembered) {
         if (error != null || review() == null || !"QUESTIONS".equals(review().stage)) return;
         try {
+            if (finishEmptyReview()) return;
             JourneyRunSave.State next = run.copy(); if (!remembered) StudyExport.recordReportMiss(next, next.restReview.current.key);
             next.restReview.answer(ui.course(), ui.progress(), remembered, random);
             if ("RESULT".equals(next.restReview.stage)) ui.creditNotebook(next, "rest:" + next.restReview.roomKey);

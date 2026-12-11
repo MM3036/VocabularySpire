@@ -18,7 +18,7 @@ Steam 玩家订阅 ModTheSpire、BaseMod 和本模组，然后从 Steam 启动�
 - [VocabularySpire 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3853252376)
 - [ModTheSpire](https://steamcommunity.com/sharedfiles/filedetails/?id=1605060445) · [BaseMod](https://steamcommunity.com/sharedfiles/filedetails/?id=1605833019)
 
-Android 的 Slay the Amethyst 1.6.2 使用同一份模组 JAR，按启动器的方式安装并启用模组。学习进度保存在各自设备上。
+手动安装可在 [GitHub Releases](https://github.com/MM3036/VocabularySpire/releases/latest) 的「Assets（资产）」下载模组本体，或直接下载 [0.16.26 热修 JAR](https://github.com/MM3036/VocabularySpire/releases/download/v0.16.26-hotfix/VocabularySpire-0.16.26-boss-load-import-hotfix.jar)。电脑手动安装时，将 JAR 放进 ModTheSpire 使用的 `mods` 目录，并启用 BaseMod 和 VocabularySpire。Android 的 Slay the Amethyst 1.6.2 使用同一份 JAR，按手机启动器的方式安装。学习进度保存在各自设备上。
 
 ### 词表格式示例
 
@@ -31,7 +31,7 @@ reconcile,和解；使一致
 
 ## 从源码构建
 
-源码以 0.16.26 为基准。原有 Java 源文件与后续补丁均保留了对应来源。部分只有已发布字节码的类从 0.16.26 JAR 恢复为 Java 并修正编译问题，文件清单见 [SOURCE.md](SOURCE.md)。从源码编译的 JAR 与 Steam 分发文件的哈希不同。
+源码以 0.16.26 为基准，包含 Boss 读档和 Windows 导入窗口热修。原有 Java 源文件与后续补丁均保留了对应来源。部分只有已发布字节码的类从 0.16.26 JAR 恢复为 Java 并修正编译问题，文件清单见 [SOURCE.md](SOURCE.md)。从源码编译的 JAR 与 Steam 分发文件的哈希不同。
 
 需要 Python 3.8+、Java 17+、Eclipse ECJ 3.33.0，以及本机安装的《杀戮尖塔》一代 `desktop-1.0.jar`、ModTheSpire.jar 和 BaseMod.jar。构建产物面向 Java 8。下面使用 PowerShell，路径替换为本机文件。
 
