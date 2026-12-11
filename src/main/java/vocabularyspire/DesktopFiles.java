@@ -114,8 +114,9 @@ final class DesktopFiles {
                             if (!selected.isFile()) throw new IOException("请选择可读取的词表文件");
                             finished = new Result(action, Status.OK, selected, "");
                         } else {
-                            if (!selected.getName().toLowerCase(Locale.ROOT).endsWith(".csv"))
-                                selected = new File(selected.getParentFile(), selected.getName() + ".csv");
+                            String extension = "." + snapshot.extension();
+                            if (!selected.getName().toLowerCase(Locale.ROOT).endsWith(extension))
+                                selected = new File(selected.getParentFile(), selected.getName() + extension);
                             boolean replace = selected.exists();
                             if (replace && !dialogs.confirmOverwrite(selected, ticket) || ticket.cancelled())
                                 finished = new Result(action, Status.CANCEL, null, "");

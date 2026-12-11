@@ -7,6 +7,8 @@ public final class ApprovalRunSave implements CustomSavable<Boolean> {
     private boolean earned, awaitingPlayer;
     private Object boundPlayer;
 
+    public void reset() { earned = awaitingPlayer = false; boundPlayer = null; }
+
     public void bind(Object player) {
         if (awaitingPlayer) { boundPlayer = player; awaitingPlayer = false; }
         else if (boundPlayer != player) { boundPlayer = player; earned = false; }

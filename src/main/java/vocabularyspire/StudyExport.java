@@ -106,15 +106,29 @@ public final class StudyExport {
       private final byte[] bytes;
       private final int words;
       private final boolean report;
+      private final String extension;
 
       private Snapshot(byte[] var1, int var2) {
          this(var1, var2, false);
       }
 
       private Snapshot(byte[] var1, int var2, boolean var3) {
+         this(var1, var2, var3, "csv");
+      }
+
+      Snapshot(byte[] bytes, int words, String extension) {
+         this(bytes, words, false, extension);
+      }
+
+      private Snapshot(byte[] var1, int var2, boolean var3, String extension) {
          this.bytes = var1;
          this.words = var2;
          this.report = var3;
+         this.extension = extension;
+      }
+
+      String extension() {
+         return this.extension;
       }
 
       public int byteCount() {
@@ -130,7 +144,8 @@ public final class StudyExport {
       }
 
       public String text() {
-         return new String(this.bytes, StandardCharsets.UTF_8).substring(1);
+         String text = new String(this.bytes, StandardCharsets.UTF_8);
+         return text.startsWith("﻿") ? text.substring(1) : text;
       }
 
       // $VF: Could not inline inconsistent finally blocks
@@ -182,7 +197,7 @@ public final class StudyExport {
 
       public void verify(File var1) throws IOException {
          if (!this.matches(var1)) {
-            throw new IOException("CSV源文件缺失或内容不完整（应为 " + this.bytes.length + " 字节）");
+            throw new IOException("导出文件缺失或内容不完整（应为 " + this.bytes.length + " 字节）");
          }
       }
 
@@ -193,7 +208,7 @@ public final class StudyExport {
          if (var4 == null || !Files.isDirectory(var4)) {
             throw new IOException("请选择存在的保存目录");
          } else if (Files.isDirectory(var3)) {
-            throw new IOException("保存位置是文件夹，请选择 CSV 文件名");
+            throw new IOException("保存位置是文件夹，请选择文件名");
          } else if (!var2 && Files.exists(var3)) {
             throw new IOException("文件已经存在，未覆盖；请重新选择保存位置");
          } else {
@@ -254,7 +269,7 @@ public final class StudyExport {
          if (!var2.isDirectory() && !var2.mkdirs()) {
             throw new IOException("无法创建导出目录");
          } else {
-            File var3 = new File(var2, (this.report ? "VocabularySpire-report-" : "VocabularySpire-errors-") + UUID.randomUUID().toString() + ".csv");
+            File var3 = new File(var2, (this.report ? "VocabularySpire-report-" : "VocabularySpire-errors-") + UUID.randomUUID() + "." + this.extension);
             Path var4 = Files.createTempFile(var2.toPath(), ".export-", ".tmp");
             boolean var5 = false;
 

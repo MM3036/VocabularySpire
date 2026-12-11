@@ -49,6 +49,22 @@ public final class MasteryProgress {
       return var2;
    }
 
+   // A negative count distinguishes an untouched chapter from one with answers but no completed words.
+   int chapterProgress(Chapter chapter, boolean rapid) {
+      int complete = 0;
+      boolean attempted = false;
+      for (int i = 0; i < chapter.words.size(); i++) {
+         Record record = this.records.get(chapter.wordKey(i));
+         if (record != null) {
+            attempted |= record.remembered > 0 || record.forgotten > 0 || record.reviewSeen || record.streak > 0;
+            if (rapid ? record.reviewSeen : record.streak >= TARGET) {
+               complete++;
+            }
+         }
+      }
+      return attempted ? complete : -1;
+   }
+
    public int remaining(Course var1) {
       int var2 = 0;
 

@@ -64,8 +64,7 @@ final class ExamController {
             if (run.state().completed.contains(battle)) return true;
             if (ownsFlow()) { ui.openExam(); return false; }
             if (!game.approved()) { ui.examInfo("拥有“四级的认可”后才可参加考试。"); return false; }
-            int[] counts = ExamSession.poolCounts(ui.course(), ui.progress());
-            if (counts[0] + counts[1] == 0) { ui.examInfo("本局学习范围没有可用词条，本次机会保留。"); return false; }
+            if (ui.course().totalWords == 0) { ui.examInfo("本局学习范围没有可用词条，本次机会保留。"); return false; }
             boolean eligible = false;
             for (AbstractCard card : game.deck()) if (ExamCards.eligible(card)) eligible = true;
             if (!eligible) { ui.examInfo("牌组没有可选择的攻击或格挡数值。\n本次没有消耗考试机会。"); return false; }
@@ -76,7 +75,7 @@ final class ExamController {
                 next.exam = next.cancelled.remove(battle); next.exam.stage = "CARD";
             } else {
                 if (next.exam != null && "CANCELLED".equals(next.exam.stage)) next.cancelled.put(next.exam.battleKey, next.exam);
-                next.exam = ExamSession.create(battle, ui.course(), ui.progress(), random, ui.storage.examInitialFailurePercent);
+                next.exam = ExamSession.create(battle, ui.course(), ui::runMastered, random, ui.storage.examInitialFailurePercent);
                 next.exam.pityBonus = next.failedExams >= 2 ? 10 : 0;
                 next.exam.healthRules = ui.storage.healthRules.copy();
             }
@@ -137,8 +136,9 @@ final class ExamController {
         ExamSession exam = exam();
         if (syncGrades) {
             exam.replayGrades(ui.progress()); ui.storage.saveProgress(ui.progress());
-            ui.refreshLearning(); syncGrades = false; VocabularySpire.tryAwardApproval();
+            syncGrades = false; VocabularySpire.tryAwardApproval();
             if (!ui.afterGrade()) { ui.examChanged(); return; }
+            ui.refreshLearning();
         }
         if ("QUESTIONS".equals(exam.stage) && exam.questionsDone()) {
             AbstractCard card = ExamCards.find(game.deck(), exam);

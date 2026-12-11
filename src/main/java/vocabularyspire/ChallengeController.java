@@ -102,8 +102,8 @@ final class ChallengeController {
         } catch (Exception | LinkageError e) { fail(e); }
     }
     private void settleGrades() throws Exception {
-        review().replaySuccesses(ui.progress()); ui.storage.saveProgress(ui.progress()); ui.refreshLearning(); syncGrades = false;
-        ui.afterGrade();
+        review().replaySuccesses(ui.progress()); ui.storage.saveProgress(ui.progress()); syncGrades = false;
+        if (ui.afterGrade()) ui.refreshLearning();
     }
     private void ensurePigHealth() throws Exception {
         if (!ChallengeRelic.PIG.equals(state().challengeChoice)) return;

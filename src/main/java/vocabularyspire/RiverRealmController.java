@@ -22,7 +22,7 @@ final class RiverRealmController {
     RiverReview review() { return river().review; }
     String error() { return error; }
     boolean inRealm() { return realmOpen; }
-    int completedGroups() { return RiverState.completed(ui.course(),ui.progress()).size(); }
+    int completedGroups() { return RiverState.completed(ui.course(), ui::runMastered).size(); }
     boolean ownsFlow() { return error != null || realmOpen || battleHere && review() != null && review().active(); }
     void reset() {
         pending = null; boundPlayer = battleRoom = appliedRoom = null; appliedBattle = error = null;
@@ -46,13 +46,14 @@ final class RiverRealmController {
         } catch (Exception | LinkageError e) { fail(e); }
     }
     private void syncGroups() throws Exception {
-        if (checkedCourse == ui.course() && checkedVersion == ui.progress().revision()) return;
+        long masteryRevision = state().masteryRevision(ui.progress());
+        if (checkedCourse == ui.course() && checkedVersion == masteryRevision) return;
         JourneyRunSave.State next = run.copy(); RiverState r = RiverState.of(next); boolean before = r.claimed;
-        if (r.update(RiverState.completed(ui.course(),ui.progress()))) {
+        if (r.update(RiverState.completed(ui.course(), ui::runMastered))) {
             commit(next);
             ui.notice = !before ? "获得“逆流河”，初始1充能" : "新章节完整掌握，逆流河充能 " + river().charges + "/3";
         }
-        checkedCourse = ui.course(); checkedVersion = ui.progress().revision();
+        checkedCourse = ui.course(); checkedVersion = masteryRevision;
     }
     private void inventory() throws Exception {
         if (river().claimed) game.river(river().owned,river().charges);
@@ -69,7 +70,7 @@ final class RiverRealmController {
             if (!river().owned && (review() == null || !review().battleKey.equals(game.battleKey()))) { battleRequested = false; return; }
             if (review() == null || !review().battleKey.equals(game.battleKey())) {
                 JourneyRunSave.State next = run.copy(); RiverState r = RiverState.of(next);
-                r.review = RiverReview.create(game.battleKey(),ui.course(),ui.progress(),random); commit(next);
+                r.review = RiverReview.create(game.battleKey(), ui.course(), ui::runMastered, random); commit(next);
             }
             battleHere = true;
             if (review().active()) ui.openRiverCheck(); else applyDexterity();

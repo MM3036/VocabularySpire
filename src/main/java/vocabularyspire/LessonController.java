@@ -84,8 +84,9 @@ final class LessonController {
             commit(next);
         }
         if (syncGrades) {
-            session().replay(ui.progress()); ui.storage.saveProgress(ui.progress()); ui.refreshLearning(); syncGrades = false;
+            session().replay(ui.progress()); ui.storage.saveProgress(ui.progress()); syncGrades = false;
             if (!ui.afterGrade()) return;
+            ui.refreshLearning();
         }
         if (LessonRelic.GUIDE.equals(session().branch)) { activeHere = false; completeView(); return; }
         if ("QUESTIONS".equals(session().stage) && session().index == 20) {

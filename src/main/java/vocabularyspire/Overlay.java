@@ -15,11 +15,13 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.Random;
@@ -105,10 +107,18 @@ public final class Overlay {
    private int pendingBatchSize;
    private Overlay.Mode screeningMethodBack;
    private Overlay.Mode exportReturn = Overlay.Mode.SETTINGS;
+   private final Set<String> selectedWordbooks = new HashSet<>();
+   private List<WordbookExport> exportedWordbooks = Collections.emptyList();
+   private WordbookExport wordbookExport;
+   private int wordbookExportPage;
    private Overlay.Mode examLibraryBack = Overlay.Mode.PARTS;
    private boolean selectingScope;
    private final Set<String> selectedScope = new LinkedHashSet<>();
+   private final Set<String> lastScope = new LinkedHashSet<>();
+   private final Map<String, Integer> scopeProgress = new HashMap<>();
+   private CoursePart scopePart;
    private int scopePage;
+   private int scopeChapterPage;
    private MasteryProgress progress;
    private MasterySession.Review review;
    private final RoomChallenge roomChallenge = new RoomChallenge();
@@ -319,13 +329,7 @@ public final class Overlay {
          if (this.rooms != null && this.rooms.ownsFlow()) {
             this.rooms.answer(var1);
          } else {
-            String var2 = this.review.key;
-            MasteryProgress.Record var3 = this.progress.get(var2);
             this.completeQuizSaved(var1);
-            MasteryProgress.Record var4 = this.progress.get(var2);
-            if (var3.remembered != var4.remembered || var3.forgotten != var4.forgotten) {
-               this.afterGrade(var2, var3, var4);
-            }
          }
       }
 
@@ -347,8 +351,9 @@ public final class Overlay {
          }
 
          int var3 = this.review.chapterIndex;
+         if (!this.afterGrade(this.review.key, var2, this.progress.get(this.review.key))) return;
          if (this.completedBookReview) {
-            this.session = new MasterySession(this.session.course, this.progress, new Random());
+            this.refreshLearning();
          } else {
             this.session.answerSaved();
          }
@@ -356,7 +361,8 @@ public final class Overlay {
          this.recognitionThisRoom = this.recognitionThisRoom | VocabularySpire.tryAwardApproval();
          if (!this.roomChallenge.active()
             && !this.completedBookReview
-            && this.progress.masteredCount(this.session.course.chapters.get(var3)) == this.session.course.chapters.get(var3).words.size()) {
+            && this.session.chapterIndex() != var3
+            && this.chapterMastered(this.session.course.chapters.get(var3))) {
             this.pendingNotebookChapters.add("chapter:" + this.session.course.chapters.get(var3).id);
             this.retryNotebookChapter();
          }
@@ -498,7 +504,7 @@ public final class Overlay {
       } else {
          this.roomChallenge.start(var1);
          if (this.progress.reviewMode()) {
-            this.roomChallenge.limitTo(this.progress.remaining(this.course()));
+            this.roomChallenge.limitTo(this.studyRemaining());
          }
 
          this.queue.clear();
@@ -552,7 +558,7 @@ public final class Overlay {
    }
 
    boolean approvalGoalComplete() {
-      return FirstChapterGoal.complete(this.session.course, this.progress);
+      return ChapterMilestones.completed(this.session.course, this::runMastered, 1);
    }
 
    void approvalGranted() {
@@ -576,7 +582,7 @@ public final class Overlay {
          this.releaseScope022();
       } else if (!Objects.equals(this.scope, var1)) {
          this.scope = var1 == null ? null : new HashSet<>(var1);
-         this.session = new MasterySession(this.catalog.selected(this.scope), this.progress, new Random());
+         this.session = this.studySession(this.catalog.selected(this.scope), new Random());
          this.completedReviews.clear();
       }
    }
@@ -584,8 +590,8 @@ public final class Overlay {
    void scopeConfirmed() {
       if (this.nextRunBook != null) {
          boolean var1 = this.scope != null
-            && this.scope.size() == this.nextRunBook.chapters.size()
-            && this.nextRunBook.chapters.stream().allMatch(var1x -> this.scope.contains(var1x.id));
+            && !this.scope.isEmpty()
+            && this.nextRunBook.chapters.stream().filter(chapter -> this.scope.contains(chapter.id)).count() == this.scope.size();
          this.nextRunBook = null;
          if (var1) {
             this.storage.reviewMode = true;
@@ -637,7 +643,29 @@ public final class Overlay {
    }
 
    void refreshLearning() {
-      this.session = new MasterySession(this.session.course, this.progress, new Random());
+      this.session = this.studySession(this.session.course, new Random());
+   }
+
+   boolean isolatedStudy() {
+      return this.journey != null && !this.journey.terminal() && this.journey.run.state().isolatedStudy;
+   }
+
+   boolean runMastered(String key) {
+      return this.journey == null ? this.progress.mastered(key) : this.journey.run.state().mastered(key, this.progress);
+   }
+
+   private boolean chapterMastered(Chapter chapter) {
+      for (int i = 0; i < chapter.words.size(); i++) if (!this.runMastered(chapter.wordKey(i))) return false;
+      return true;
+   }
+
+   MasterySession studySession(Course course, Random random) {
+      return new MasterySession(course, this.progress, random, false, this.isolatedStudy()
+         ? key -> this.journey.run.state().completed(key, this.progress) : null);
+   }
+
+   int studyRemaining() {
+      return this.isolatedStudy() ? this.session.remaining() : this.progress.remaining(this.course());
    }
 
    void examInfo(String var1) {
@@ -744,20 +772,30 @@ public final class Overlay {
    void reportDecided(boolean var1) {
       this.change(Overlay.Mode.HIDDEN);
       if (var1) {
-         this.reportExport = true;
-         this.screeningExport = false;
-         Object var3 = null;
-         var3 = this.runCourse022();
-         this.exportSnapshot = StudyExport.report((Course)var3, this.progress, this.journey.run.state(), this.storage.reviewMode);
-         this.exportedFile = null;
-         this.desktopSavedFile = null;
-         if (this.exportDownload != null) {
-            this.exportDownload.close();
-         }
-
-         this.exportDownload = null;
-         this.retryReportExport();
+         this.exportRunReport(Overlay.Mode.HIDDEN);
       }
+   }
+
+   private void exportRunReport(Overlay.Mode returnMode) {
+      if (!this.hasRunSummary()) {
+         this.showMessage("请先开启一局并确定本局词表。", () -> this.change(returnMode));
+         return;
+      }
+      this.exportReturn = returnMode;
+      this.reportExport = true;
+      this.wordbookExport = null;
+      this.screeningExport = this.reviewExport = false;
+      this.beginExport(StudyExport.report(this.runCourse022(), this.progress, this.journey.run.state(), this.storage.reviewMode), null);
+      this.retryReportExport();
+   }
+
+   private void beginExport(StudyExport.Snapshot snapshot, File file) {
+      if (this.exportDownload != null) this.exportDownload.close();
+      this.exportDownload = null;
+      this.exportSnapshot = snapshot;
+      this.exportedFile = file;
+      this.desktopSavedFile = null;
+      this.exportStatus = "";
    }
 
    private void retryReportExport() {
@@ -833,7 +871,8 @@ public final class Overlay {
 
    void journeyRetryFinished() {
       if (this.mode == Overlay.Mode.JOURNEY_ERROR) {
-         this.change(this.journeyReturnMode);
+         this.change(this.isolatedStudy() && this.journeyReturnMode == Overlay.Mode.QUIZ && this.rooms != null && !this.rooms.ownsFlow()
+            ? Overlay.Mode.HIDDEN : this.journeyReturnMode);
          if (this.mode == Overlay.Mode.EXAM && this.exams != null) {
             this.exams.resumeAfterJourney();
             this.examChanged();
@@ -899,6 +938,7 @@ public final class Overlay {
       this.roomChallenge.clear();
       this.suspended = false;
       this.pendingNotebookChapters.clear();
+      this.recognitionThisRoom = false;
       this.challengeReturnMode = this.journeyReturnMode = this.lessonReturnMode = this.riverReturnMode = Overlay.Mode.HIDDEN;
       this.scope = null;
       this.session = new MasterySession(this.catalog, this.progress, new Random());
@@ -918,13 +958,103 @@ public final class Overlay {
          this.notice = "无法读取预选词组，请手动选组。";
       }
 
-      for (Chapter var5 : this.nextRunBook == null ? this.catalog.chapters : this.nextRunBook.chapters) {
-         this.selectedScope.add(var5.id);
+      this.lastScope.clear();
+      try {
+         this.lastScope.addAll(this.storage.loadRunSelection(this.catalog));
+      } catch (IOException e) {
+         VocabularySpire.log("read last run selection", e);
+         for (Chapter chapter : this.catalog.chapters) {
+            this.lastScope.add(chapter.id);
+         }
+         this.notice = "无法读取上一局选词，已默认全选。";
       }
 
+      if (this.nextRunBook == null) {
+         this.selectedScope.addAll(this.lastScope);
+      } else {
+         for (Chapter chapter : this.nextRunBook.chapters) {
+            this.selectedScope.add(chapter.id);
+         }
+      }
+      this.scopeProgress.clear();
+      Set<String> reservedChapters = new HashSet<>();
+      if (this.nextRunBook != null) {
+         for (Chapter chapter : this.nextRunBook.chapters) reservedChapters.add(chapter.id);
+      }
+      for (Chapter chapter : this.catalog.chapters) {
+         this.scopeProgress.put(chapter.id, this.progress.chapterProgress(chapter, this.storage.reviewMode || reservedChapters.contains(chapter.id)));
+      }
+
+      this.scopePart = null;
       this.scopePage = 0;
+      this.scopeChapterPage = 0;
       this.selectingScope = true;
       this.change(Overlay.Mode.SCOPE);
+   }
+
+   private void layoutRunScope() {
+      if (this.scopePart == null) {
+         for (int row = 0; row < 5 && this.scopePage * 5 + row < this.catalog.parts.size(); row++) {
+            CoursePart book = this.catalog.parts.get(this.scopePage * 5 + row);
+            long selected = book.chapters.stream().filter(chapter -> this.selectedScope.contains(chapter.id)).count();
+            long finished = book.chapters.stream().filter(chapter -> this.scopeProgress.get(chapter.id) == chapter.words.size()).count();
+            float y = 165 - row * 66;
+            boolean allSelected = selected == book.chapters.size();
+            this.button(allSelected ? "整组取消" : "整组选中", -500, y, 220, 56, () -> {
+               for (Chapter chapter : book.chapters) {
+                  if (allSelected) this.selectedScope.remove(chapter.id);
+                  else this.selectedScope.add(chapter.id);
+               }
+            }).selected = allSelected;
+            this.button(shorten(book.name, 24) + " · 已选 " + selected + "/" + book.chapters.size() + " 章 · 完成 " + finished + " 章 ›",
+               -262, y, 762, 56, () -> {
+                  this.scopePart = book;
+                  this.scopeChapterPage = 0;
+               });
+         }
+         this.button("上一页", -500, -181, 220, 54, () -> this.scopePage--).enabled = this.scopePage > 0;
+         this.button("恢复上一局选择", -245, -181, 490, 54, () -> {
+            this.selectedScope.clear();
+            this.selectedScope.addAll(this.lastScope);
+         }).enabled = !this.selectedScope.equals(this.lastScope);
+         this.button("下一页", 280, -181, 220, 54, () -> this.scopePage++).enabled = (this.scopePage + 1) * 5 < this.catalog.parts.size();
+         Overlay.Button confirm = this.button("确认 " + this.selectedScope.size() + " 章并开始", -360, -305, 720, 72,
+            () -> this.journey.selectScope(this.selectedScope));
+         confirm.primary = true;
+         confirm.enabled = !this.selectedScope.isEmpty() || this.catalog.chapters.isEmpty();
+      } else {
+         for (int row = 0; row < 5 && this.scopeChapterPage * 5 + row < this.scopePart.chapters.size(); row++) {
+            int index = this.scopeChapterPage * 5 + row;
+            Chapter chapter = this.scopePart.chapters.get(index);
+            int complete = this.scopeProgress.get(chapter.id);
+            String status = complete < 0 ? "未开始" : complete == chapter.words.size() ? "已完成" : "进行中";
+            boolean selected = this.selectedScope.contains(chapter.id);
+            this.button((selected ? "[已选] " : "[未选] ") + "第 " + (index + 1) + " 章 · " + shorten(chapter.name, 23)
+               + " · " + status + " " + Math.max(0, complete) + "/" + chapter.words.size(), -500, 165 - row * 66, 1000, 56, () -> {
+                  if (!this.selectedScope.remove(chapter.id)) this.selectedScope.add(chapter.id);
+               }).selected = selected;
+         }
+         this.button("上一页", -500, -181, 220, 54, () -> this.scopeChapterPage--).enabled = this.scopeChapterPage > 0;
+         this.button("下一页", 280, -181, 220, 54, () -> this.scopeChapterPage++).enabled = (this.scopeChapterPage + 1) * 5 < this.scopePart.chapters.size();
+         this.button("返回词表", -360, -305, 720, 72, () -> this.scopePart = null).primary = true;
+      }
+   }
+
+   private void drawRunScope(SpriteBatch batch) {
+      String description;
+      if (this.scopePart != null) {
+         description = shorten(this.scopePart.name, 38) + " · 点击章节切换是否加入本局";
+      } else if (this.catalog.parts.isEmpty()) {
+         description = "暂无词表，进入游戏后可在学习设置中导入。";
+      } else if (this.nextRunBook != null) {
+         description = "已预选预约词表「" + shorten(this.nextRunBook.name, 28) + "」，可调整章节。";
+      } else {
+         description = "沿用上一局选择和学习进度 · 新词表默认选中";
+      }
+      this.fitLabel(batch, description, 278, 1000, 48, 0.90F, this.palette.HEADING);
+      if (this.scopePart == null && !this.catalog.chapters.isEmpty() && this.selectedScope.isEmpty()) {
+         this.label(batch, "请选择至少一章", -210, 900, 0.78F, this.palette.MUTED);
+      }
    }
 
    private void toggleReviewMode() {
@@ -1221,6 +1351,8 @@ public final class Overlay {
                   this.change(Overlay.Mode.CHAPTERS);
                } else if (this.mode == Overlay.Mode.BROWSER || this.mode == Overlay.Mode.EXPORT_CHOICE) {
                   this.change(Overlay.Mode.TRANSFER);
+               } else if (this.mode == Overlay.Mode.EXPORT_BOOKS || this.mode == Overlay.Mode.EXPORTED_BOOKS) {
+                  this.leaveWordbookExport();
                } else if (this.mode == Overlay.Mode.ROOM_SETTINGS || this.mode == Overlay.Mode.EXAM_SETTINGS || this.mode == Overlay.Mode.RULES) {
                   this.change(Overlay.Mode.DIFFICULTY);
                } else if (this.mode == Overlay.Mode.CHAPTERS) {
@@ -1412,40 +1544,7 @@ public final class Overlay {
       } else if (this.mode == Overlay.Mode.DEATH_CHECK) {
          this.deathButtons();
       } else if (this.mode == Overlay.Mode.SCOPE) {
-         for (int var14 = 0; var14 < 5; var14++) {
-            int var15 = this.scopePage * 5 + var14;
-            if (var15 >= this.catalog.chapters.size()) {
-               break;
-            }
-
-            Chapter var16 = this.catalog.chapters.get(var15);
-            this.button(
-               (this.selectedScope.contains(var16.id) ? "[已选] " : "[未选] ") + shorten(var16.name, 28) + " · " + var16.words.size() + "词",
-               -500.0F,
-               155 - var14 * 65,
-               1000.0F,
-               55.0F,
-               () -> {
-                  if (!this.selectedScope.remove(var16.id)) {
-                     this.selectedScope.add(var16.id);
-                  }
-               }
-            );
-         }
-
-         this.button("上一页", -500.0F, -190.0F, 220.0F, 55.0F, () -> this.scopePage--).enabled = this.scopePage > 0;
-         this.button("全选 / 全不选", -250.0F, -190.0F, 500.0F, 55.0F, () -> {
-            if (this.selectedScope.size() == this.catalog.chapters.size()) {
-               this.selectedScope.clear();
-            } else {
-               for (Chapter var1x : this.catalog.chapters) {
-                  this.selectedScope.add(var1x.id);
-               }
-            }
-         });
-         this.button("下一页", 280.0F, -190.0F, 220.0F, 55.0F, () -> this.scopePage++).enabled = (this.scopePage + 1) * 5 < this.catalog.chapters.size();
-         this.button("确认选组并彻底重学", -400.0F, -300.0F, 800.0F, 70.0F, () -> this.journey.selectScope(this.selectedScope)).enabled = !this.selectedScope.isEmpty()
-            || this.catalog.chapters.isEmpty();
+         this.layoutRunScope();
       } else if (this.mode == Overlay.Mode.ACT_REVIEW) {
          ActReview var43 = this.journey.run.state().actReview;
          if (this.journey.error() != null) {
@@ -1463,9 +1562,12 @@ public final class Overlay {
       } else if (this.journalSettings()) {
          this.journalControls();
       } else if (this.mode == Overlay.Mode.EXPORT_CHOICE) {
-         this.settingRow("导出文件", 100.0F, this::exportStudy);
-         this.settingRow("总结词组", -10.0F, () -> this.showMessage(this.summarizeRunWords(), () -> this.change(Overlay.Mode.EXPORT_CHOICE)));
-         this.button("取消导出", -260.0F, -389.0F, 520.0F, 72.0F, () -> this.change(Overlay.Mode.TRANSFER));
+         this.button("导出词表", -500, 148, 1000, 74, this::chooseWordbookExports).settingRow = true;
+         this.button("导出本局报告", -500, 43, 1000, 74, () -> this.exportRunReport(Overlay.Mode.EXPORT_CHOICE)).settingRow = true;
+         this.button("总结词组", -500, -62, 1000, 74, () -> this.showMessage(this.summarizeRunWords(), () -> this.change(Overlay.Mode.EXPORT_CHOICE))).settingRow = true;
+         this.button("返回导入与导出", -260, -348, 520, 66, () -> this.change(Overlay.Mode.TRANSFER));
+      } else if (this.mode == Overlay.Mode.EXPORT_BOOKS || this.mode == Overlay.Mode.EXPORTED_BOOKS) {
+         this.layoutWordbookExports();
       } else if (this.mode == Overlay.Mode.ROOM_SETTINGS) {
          this.button("－1", -400.0F, 20.0F, 250.0F, 75.0F, () -> {
             this.storage.roomBaseQuestions = Math.max(1, this.storage.roomBaseQuestions - 1);
@@ -1528,24 +1630,27 @@ public final class Overlay {
          this.button("生成本局报告", 20.0F, -110.0F, 460.0F, 86.0F, () -> this.journey.reportDecision(true));
          this.button("不生成，继续", -250.0F, -312.0F, 500.0F, 67.0F, () -> this.journey.reportDecision(false));
       } else if (this.mode == Overlay.Mode.EXPORT) {
+         String format = this.exportFormat();
          if (this.reportExport && this.exportedFile == null) {
             this.button("重试生成报告", -400.0F, 0.0F, 800.0F, 60.0F, this::retryReportExport);
          } else if (this.desktopFiles != null) {
-            this.button("另存为CSV（选择位置）", -400.0F, 0.0F, 800.0F, 60.0F, this::openExport).enabled = !this.desktopFiles.pending();
+            this.button("另存为" + format + "（选择位置）", -400.0F, 0.0F, 800.0F, 60.0F, this::openExport).enabled = !this.desktopFiles.pending();
          } else {
-            this.button("浏览器下载CSV（推荐）", -400.0F, 0.0F, 800.0F, 60.0F, this::downloadExport);
+            this.button("浏览器下载" + format + "（推荐）", -400.0F, 0.0F, 800.0F, 60.0F, this::downloadExport);
          }
 
          if (this.desktopFiles == null) {
-            this.button("系统另存为CSV（备用）", -400.0F, -80.0F, 800.0F, 60.0F, this::openExport);
+            this.button("系统另存为" + format + "（备用）", -400.0F, -80.0F, 800.0F, 60.0F, this::openExport);
          } else {
             this.button("打开导出文件夹", -400.0F, -80.0F, 800.0F, 60.0F, this::openExportFolder).enabled = !this.desktopFiles.pending() && this.exportedFile != null;
          }
 
-         this.button("复制完整CSV表格", -400.0F, -160.0F, 800.0F, 60.0F, this::copyExport);
+         if (!"ZIP".equals(format)) {
+            this.button("复制完整" + format + "表格", -400.0F, -160.0F, 800.0F, 60.0F, this::copyExport);
+         }
          this.button(
-            this.reportExport
-               ? "关闭报告 / 返回游戏"
+            this.wordbookExport != null ? "返回已导出词表"
+               : this.reportExport ? (this.exportReturn == Overlay.Mode.HIDDEN ? "关闭报告 / 返回游戏" : "返回导出菜单")
                : (!this.screeningExport && !this.reviewExport ? (this.exportReturn == Overlay.Mode.TRANSFER ? "返回导入与导出" : "返回设置") : "返回刷词完成提示"),
             -250.0F,
             -335.0F,
@@ -1633,7 +1738,7 @@ public final class Overlay {
          RoomChallenge var28 = this.rooms == null ? this.roomChallenge : this.rooms.review();
          boolean var29 = var28 != null && var28.extraSelected && (this.rooms == null || this.rooms.canAdd());
          int var30 = (this.rooms == null ? this.storage.roomBaseQuestions : this.rooms.baseQuestions()) + (var29 ? 5 : 0);
-         int var31 = this.progress.reviewMode() ? Math.min(var30, this.progress.remaining(this.course())) : var30;
+         int var31 = this.progress.reviewMode() ? Math.min(var30, this.studyRemaining()) : var30;
          this.button("开始 " + var31 + " 题", -420.0F, -130.0F, 840.0F, 100.0F, () -> this.startRoomChallenge(this.storage.roomBaseQuestions)).enabled = var31 > 0;
          if (this.rooms != null && this.rooms.canAdd()) {
             this.button((var29 ? "已主动追加 +5" : "主动追加 +5") + " · 本局已完成 " + this.rooms.extraReviews() + " 次", -420.0F, 10.0F, 840.0F, 80.0F, this.rooms::addFive).enabled = !var29;
@@ -1683,7 +1788,7 @@ public final class Overlay {
             }
          }).enabled = (this.partPage + 1) * 6 < this.catalog.parts.size();
          this.button("添加词表（系统）", -500.0F, -340.0F, 485.0F, 55.0F, this::beginSystemImport);
-         this.button("考试词库 / 分批刷词", 15.0F, -340.0F, 485.0F, 55.0F, () -> {
+         this.button("考试词库-刷词", 15.0F, -340.0F, 485.0F, 55.0F, () -> {
             this.examLibraryBack = Overlay.Mode.PARTS;
             this.change(Overlay.Mode.EXAM_LIBRARY);
          });
@@ -2422,14 +2527,14 @@ public final class Overlay {
             this.showMessage("文件选择失败，原词表保留。\n" + var1.detail + "\n可改用“游戏目录 / 其他导入”。", () -> this.change(this.pickerReturnMode));
          }
       } else if (var1.status == DesktopFiles.Status.ERROR) {
-         this.exportStatus = "操作未完成，CSV副本和学习记录保留。\n" + var1.detail + "\n可重新另存为、打开导出文件夹或复制CSV。";
+         this.exportStatus = "操作未完成，可重试。\n" + var1.detail;
       } else if (var1.status == DesktopFiles.Status.CANCEL) {
-         this.exportStatus = "已取消另存为，学习记录没有变化。\n游戏内CSV副本仍保留，可稍后重新保存。";
+         this.exportStatus = "已取消另存为，游戏目录中的副本仍可使用。";
       } else if (var1.action == DesktopFiles.Action.SAVE) {
          this.desktopSavedFile = var1.file;
-         this.exportStatus = "CSV已保存并校验（" + this.exportSnapshot.byteCount() + "字节）。\n可点击“打开导出文件夹”查看。";
+         this.exportStatus = this.exportFormat() + " 已保存（" + this.exportSnapshot.byteCount() + " 字节）。";
       } else {
-         this.exportStatus = "已请求打开导出文件夹。\nCSV文件已保留。";
+         this.exportStatus = "已请求打开导出文件夹。";
       }
    }
 
@@ -2534,7 +2639,7 @@ public final class Overlay {
       this.button("返回游戏", 545.0F, 315.0F, 204.0F, 58.0F, () -> this.change(Overlay.Mode.HIDDEN));
       if (this.mode == Overlay.Mode.SETTINGS) {
          this.journalRow("急速刷词模式：" + (this.storage.reviewMode ? "开启" : "关闭"), 99.0F, 121.0F, this::toggleReviewMode);
-         this.journalRow("分批刷词", -25.0F, 86.0F, () -> {
+         this.journalRow("考试词库-刷词", -25.0F, 86.0F, () -> {
             this.examLibraryBack = Overlay.Mode.SETTINGS;
             this.change(Overlay.Mode.EXAM_LIBRARY);
          });
@@ -2555,7 +2660,7 @@ public final class Overlay {
       } else {
          this.journalRow("选择词表文件（系统）", 124.0F, 86.0F, this::beginSystemImport);
          this.journalRow("游戏目录 / 其他导入", 19.0F, 86.0F, () -> this.openFolder(this.initialFolder()));
-         this.journalRow("导出学习数据（CSV）", -86.0F, 86.0F, () -> this.change(Overlay.Mode.EXPORT_CHOICE));
+         this.journalRow("导出词表与学习报告", -86.0F, 86.0F, () -> this.change(Overlay.Mode.EXPORT_CHOICE));
       }
 
       if (this.mode != Overlay.Mode.SETTINGS) {
@@ -2807,6 +2912,7 @@ public final class Overlay {
          this.desktopSavedFile = null;
          this.exportDownload = null;
          this.reportExport = this.reviewExport = false;
+         this.wordbookExport = null;
          this.screeningExport = true;
          this.change(Overlay.Mode.EXPORT);
          this.offerExport();
@@ -3029,6 +3135,12 @@ public final class Overlay {
             this.change(Overlay.Mode.PARTS);
          } catch (IOException var3) {
             this.showMessage("移除失败，原词表保留。\n" + var3.getMessage(), () -> this.change(Overlay.Mode.CHAPTERS));
+            return;
+         }
+         try {
+            this.storage.pruneRunSelection(this.catalog);
+         } catch (IOException e) {
+            VocabularySpire.log("prune last run selection", e);
          }
       }
    }
@@ -3059,11 +3171,15 @@ public final class Overlay {
          this.screeningExport = false;
          this.change(Overlay.Mode.SCREEN_COMPLETE);
       } else {
+         if (this.wordbookExport != null) {
+            this.wordbookExport = null;
+            this.exportStatus = "";
+         }
          if (!this.reportExport && this.reviewExport) {
             this.reviewExport = false;
             this.showReviewCompletion();
          } else {
-            this.change(this.reportExport ? Overlay.Mode.HIDDEN : this.exportReturn);
+            this.change(this.exportReturn);
          }
       }
    }
@@ -3078,6 +3194,10 @@ public final class Overlay {
 
    private void restartReviewSweep() {
       if (this.reviewCompletionMessage()) {
+         if (this.isolatedStudy()) {
+            if (this.journey.restartChapterStudy(this.session.course, true)) this.startReviewSweep();
+            return;
+         }
          Properties var1 = this.progress.properties();
          this.progress.resetReviewSweep(this.session.course);
 
@@ -3091,14 +3211,18 @@ public final class Overlay {
             return;
          }
 
-         this.queue.clear();
-         this.current = null;
-         this.roomChallenge.clear();
-         this.completedReviews.clear();
-         this.session = new MasterySession(this.session.course, this.progress, new Random());
-         this.queue.add("复习刷词新一轮");
-         this.nextQuiz();
+         this.startReviewSweep();
       }
+   }
+
+   private void startReviewSweep() {
+      this.queue.clear();
+      this.current = null;
+      this.roomChallenge.clear();
+      this.completedReviews.clear();
+      this.refreshLearning();
+      this.queue.add("复习刷词新一轮");
+      this.nextQuiz();
    }
 
    private void continueMessage() {
@@ -3112,19 +3236,21 @@ public final class Overlay {
 
    private void resetCourse() {
       Properties var1 = this.progress.properties();
-      this.progress.resetStreaks(new Course(this.catalog.parts.get(this.selectedPart).chapters));
+      Course reset = new Course(this.catalog.parts.get(this.selectedPart).chapters);
+      this.progress.resetStreaks(reset);
 
       try {
          this.storage.saveProgress(this.progress);
       } catch (IOException var3) {
          this.progress = MasteryProgress.from(var1);
          this.progress.reviewMode(this.storage.reviewMode);
-         this.session = new MasterySession(this.catalog.selected(this.scope), this.progress, new Random());
+         this.session = this.studySession(this.catalog.selected(this.scope), new Random());
          this.showMessage("无法保存，原进度已保留。\n" + var3.getMessage(), () -> this.change(Overlay.Mode.CHAPTERS));
          return;
       }
 
-      this.session = new MasterySession(this.catalog.selected(this.scope), this.progress, new Random());
+      if (this.isolatedStudy() && !this.journey.restartChapterStudy(reset, false)) return;
+      this.session = this.studySession(this.catalog.selected(this.scope), new Random());
       this.queue.clear();
       this.current = null;
       this.chapterPage = 0;
@@ -3148,7 +3274,8 @@ public final class Overlay {
             + "/"
             + this.session.course.chapters.size()
             + "章"
-            + (this.progress.reviewMode() ? " · 已检测 " + this.progress.completedCount(var1) : " · 掌握 " + this.progress.masteredCount(var1))
+            + (this.isolatedStudy() ? (this.progress.reviewMode() ? " · 本局已检测 " : " · 本局掌握 ") + this.session.completedCount(this.session.chapterIndex())
+               : this.progress.reviewMode() ? " · 已检测 " + this.progress.completedCount(var1) : " · 掌握 " + this.progress.masteredCount(var1))
             + "/"
             + var1.words.size();
       }
@@ -3188,13 +3315,17 @@ public final class Overlay {
       MasteryProgress.Record var3 = this.progress.get(var1);
       StudyHealthRules var4 = this.activeRules();
       int var5 = var2 ? 0 : (this.journey != null ? this.journey.nextLoss(var1) : var4.nextLoss(var4.consecutive ? var3.failureStreak : var3.forgotten));
+      boolean perRun = this.isolatedStudy();
+      int streak = perRun ? Math.max(0, this.journey.run.state().streak(var1)) : var3.streak;
+      int misses = perRun ? this.journey.localErrors(var1, false) : var3.forgotten;
+      int consecutiveMisses = perRun ? this.journey.localErrors(var1, true) : var3.failureStreak;
       return "当前词连续记住 "
-         + Math.min(var3.streak, this.progress.target())
+         + Math.min(streak, this.progress.target())
          + "/"
          + this.progress.target()
-         + " · 累计错误 "
-         + var3.forgotten
-         + (var4.consecutive ? " · 连错 " + var3.failureStreak : "")
+         + (perRun ? " · 本局错误 " : " · 累计错误 ")
+         + misses
+         + (var4.consecutive ? " · 连错 " + consecutiveMisses : "")
          + " · 下次错扣 "
          + var5
          + " 点生命上限"
@@ -3217,10 +3348,16 @@ public final class Overlay {
       MasteryProgress.Record var4 = this.progress.get(var2);
       StudyHealthRules var5 = this.activeRules();
       int var6 = var3 ? 0 : (this.journey != null ? this.journey.nextLoss(var2) : var5.nextLoss(var5.consecutive ? var4.failureStreak : var4.forgotten));
+      boolean perRun = this.isolatedStudy();
+      JourneyRunSave.State runState = perRun ? this.journey.run.state() : null;
+      int streak = perRun ? Math.max(0, runState.streak(var2)) : var4.streak;
+      boolean checked = perRun ? runState.rapidChecks.containsKey(var2) : var4.reviewSeen;
+      int misses = perRun ? this.journey.localErrors(var2, false) : var4.forgotten;
+      int consecutiveMisses = perRun ? this.journey.localErrors(var2, true) : var4.failureStreak;
       float var7 = this.width / 2.0F - 580.0F * this.scale;
       this.centered(
          var1,
-         this.progress.reviewMode() ? "本轮检测 " + (var4.reviewSeen ? "1/1" : "0/1") : "连续记住 " + var4.streak + "/3",
+         this.progress.reviewMode() ? "本轮检测 " + (checked ? "1/1" : "0/1") : "连续记住 " + streak + "/3",
          var7,
          this.height / 2.0F + 89.0F * this.scale,
          340.0F * this.scale,
@@ -3229,7 +3366,7 @@ public final class Overlay {
       );
       this.centered(
          var1,
-         "累计错误 " + var4.forgotten + (var5.consecutive ? " / 连错 " + var4.failureStreak : ""),
+         (perRun ? "本局错误 " : "累计错误 ") + misses + (var5.consecutive ? " / 连错 " + consecutiveMisses : ""),
          var7 + 350.0F * this.scale,
          this.height / 2.0F + 89.0F * this.scale,
          420.0F * this.scale,
@@ -3296,10 +3433,106 @@ public final class Overlay {
       }
    }
 
+   private void chooseWordbookExports() {
+      this.selectedWordbooks.clear();
+      this.exportedWordbooks = Collections.emptyList();
+      this.wordbookExportPage = 0;
+      this.change(Overlay.Mode.EXPORT_BOOKS);
+   }
+
+   private void layoutWordbookExports() {
+      boolean ready = this.mode == Overlay.Mode.EXPORTED_BOOKS;
+      int count = ready ? this.exportedWordbooks.size() : this.catalog.parts.size();
+      boolean busy = this.desktopFiles != null && this.desktopFiles.pending();
+      for (int row = 0; row < 5 && this.wordbookExportPage * 5 + row < count; row++) {
+         int index = this.wordbookExportPage * 5 + row;
+         int y = 162 - row * 63;
+         if (ready) {
+            WordbookExport file = this.exportedWordbooks.get(index);
+            this.button((index + 1) + " · " + shorten(file.name, 27) + " · " + file.snapshot.wordCount() + " 词 · "
+               + file.snapshot.extension().toUpperCase(Locale.ROOT) + " ›", -500, y, 1000, 54, () -> this.openWordbookExport(file)).enabled = !busy;
+         } else {
+            CoursePart book = this.catalog.parts.get(index);
+            boolean selected = this.selectedWordbooks.contains(book.id);
+            this.button((selected ? "[已选] " : "[未选] ") + shorten(book.name, 31) + " · " + book.chapters.size() + " 章 · " + book.totalWords + " 词",
+               -500, y, 1000, 54, () -> {
+                  if (!this.selectedWordbooks.remove(book.id)) this.selectedWordbooks.add(book.id);
+               }).selected = selected;
+         }
+      }
+      this.button("上一页", -500, -176, 220, 52, () -> this.wordbookExportPage--).enabled = this.wordbookExportPage > 0;
+      this.button("下一页", 280, -176, 220, 52, () -> this.wordbookExportPage++).enabled = (this.wordbookExportPage + 1) * 5 < count;
+      this.button("返回", -500, -325, 275, 66, this::leaveWordbookExport);
+      if (!ready) {
+         this.button("导出所选 " + this.selectedWordbooks.size() + " 份", -192, -325, 692, 66, this::writeWordbookExports).enabled = !this.selectedWordbooks.isEmpty();
+      } else if (this.desktopFiles != null) {
+         this.button("打开导出文件夹", -192, -325, 692, 66, this::openWordbookExportFolder).enabled = !busy;
+      }
+   }
+
+   private void writeWordbookExports() {
+      try {
+         this.exportedWordbooks = WordbookExport.write(this.storage.directory, this.catalog, this.selectedWordbooks);
+         this.wordbookExportPage = 0;
+         this.exportStatus = "";
+         this.change(Overlay.Mode.EXPORTED_BOOKS);
+         if (this.exportedWordbooks.size() == 1) this.openWordbookExport(this.exportedWordbooks.get(0));
+      } catch (IOException | RuntimeException e) {
+         VocabularySpire.log("export wordbooks", e);
+         this.showMessage("词表导出失败，请检查存储空间后重试。", () -> this.change(Overlay.Mode.EXPORT_BOOKS));
+      }
+   }
+
+   private void openWordbookExport(WordbookExport file) {
+      this.beginExport(file.snapshot, file.file);
+      this.wordbookExport = file;
+      this.reportExport = this.reviewExport = this.screeningExport = false;
+      this.exportReturn = Overlay.Mode.EXPORTED_BOOKS;
+      this.change(Overlay.Mode.EXPORT);
+      this.offerExport();
+   }
+
+   private void openWordbookExportFolder() {
+      try {
+         this.desktopFiles.openFolder(this.exportedWordbooks.get(0).file.getParentFile());
+      } catch (IOException | SecurityException e) {
+         this.exportStatus = "无法打开导出文件夹。";
+      }
+   }
+
+   private void leaveWordbookExport() {
+      if (this.desktopFiles != null && this.desktopFiles.pending()) this.desktopFiles.cancel();
+      this.wordbookExport = null;
+      if (this.mode == Overlay.Mode.EXPORTED_BOOKS) {
+         if (this.exportDownload != null) this.exportDownload.close();
+         this.exportDownload = null;
+         this.exportedWordbooks = Collections.emptyList();
+         this.wordbookExportPage = 0;
+         this.change(Overlay.Mode.EXPORT_BOOKS);
+      } else {
+         this.change(Overlay.Mode.EXPORT_CHOICE);
+      }
+   }
+
+   private String exportFormat() {
+      return this.exportSnapshot == null ? "CSV" : this.exportSnapshot.extension().toUpperCase(Locale.ROOT);
+   }
+
+   private void ensureExportFile() throws IOException {
+      if (this.wordbookExport != null) {
+         File file = this.wordbookExport.file;
+         if (!this.exportSnapshot.matches(file)) this.exportSnapshot.saveAs(file, file.exists());
+         this.exportedFile = file;
+      } else {
+         this.exportedFile = this.exportSnapshot.ensureFile(this.storage.directory, this.exportedFile);
+      }
+   }
+
    private void exportStudy() {
-      this.exportReturn = this.mode == Overlay.Mode.EXPORT_CHOICE ? Overlay.Mode.TRANSFER : Overlay.Mode.SETTINGS;
+      this.exportReturn = Overlay.Mode.SETTINGS;
       this.screeningExport = false;
       this.reviewExport = this.reviewCompletionMessage();
+      this.wordbookExport = null;
 
       try {
          this.reportExport = false;
@@ -3331,7 +3564,7 @@ public final class Overlay {
 
    private void offerExport() {
       if (this.desktopFiles == null && this.desktopHost) {
-         this.exportStatus = "电脑文件窗口未能初始化。\n" + DesktopFiles.startupError() + "\nCSV副本仍保留；可点击“复制完整CSV”。";
+         this.exportStatus = "电脑文件窗口未能初始化，文件可在下方路径找到。\n" + DesktopFiles.startupError();
       } else if (this.desktopFiles == null) {
          this.downloadExport();
       } else {
@@ -3344,7 +3577,7 @@ public final class Overlay {
          try {
             File var1 = this.desktopSavedFile;
             if (var1 == null || !var1.isFile()) {
-               this.exportedFile = this.exportSnapshot.ensureFile(this.storage.directory, this.exportedFile);
+               this.ensureExportFile();
                var1 = this.exportedFile;
             }
 
@@ -3356,7 +3589,7 @@ public final class Overlay {
             this.desktopFiles.openFolder(var2);
             this.exportStatus = "正在打开导出文件夹……";
          } catch (SecurityException | IOException var3) {
-            this.exportStatus = "无法打开导出文件夹。\n" + var3.getMessage() + "\n仍可另存为或复制完整CSV。";
+            this.exportStatus = "无法打开导出文件夹。\n" + var3.getMessage();
          }
       }
    }
@@ -3365,14 +3598,15 @@ public final class Overlay {
       if (this.exportSnapshot != null && this.exportedFile != null) {
          try {
             if (this.exportDownload == null || !this.exportDownload.active()) {
-               this.exportDownload = StudyExportDownload.start(this.exportSnapshot, this.exportedFile.getName());
+               this.exportDownload = StudyExportDownload.start(this.exportSnapshot,
+                  this.wordbookExport == null ? this.exportedFile.getName() : this.wordbookExport.downloadName);
             }
 
             if (StudyExportDownload.openBrowser(this.exportDownload.url())) {
                this.exportStatus = "已请求浏览器下载（仅本机，不上传网络）。\n通道5分钟内有效，请保持游戏运行并查看浏览器下载。";
             } else {
                this.exportDownload.close();
-               this.exportStatus = "未能打开浏览器；可重试或用下方备用方式。\n系统保存若为0B，请复制完整CSV到文本编辑器另存。";
+               this.exportStatus = "未能打开浏览器，可重试或使用系统另存为。";
             }
          } catch (SecurityException | IOException var2) {
             if (this.exportDownload != null) {
@@ -3380,47 +3614,47 @@ public final class Overlay {
             }
 
             VocabularySpire.log("start local CSV download", var2);
-            this.exportStatus = "本机下载通道不可用；源CSV与快照已保留。\n可重试浏览器、系统保存或复制完整CSV。";
+            this.exportStatus = "本机下载通道不可用，可重试或使用系统另存为。";
          }
       } else {
-         this.exportStatus = "请先生成报告或CSV文件。";
+         this.exportStatus = "请先生成导出文件。";
       }
    }
 
    private void openExport() {
       if (this.exportSnapshot == null) {
-         this.exportStatus = "没有可保存的CSV快照，请返回设置重新导出。";
+         this.exportStatus = "没有可保存的文件，请返回重新导出。";
       } else if (this.desktopFiles == null || !this.desktopFiles.pending()) {
          try {
-            this.exportedFile = this.exportSnapshot.ensureFile(this.storage.directory, this.exportedFile);
+            this.ensureExportFile();
             if (this.desktopFiles == null && this.desktopHost) {
-               this.exportStatus = "电脑文件窗口未能初始化。\n" + DesktopFiles.startupError() + "\nCSV副本仍保留；可复制完整CSV或重试。";
+               this.exportStatus = "电脑文件窗口未能初始化，文件可在下方路径找到。\n" + DesktopFiles.startupError();
                return;
             }
 
             if (this.desktopFiles != null) {
                this.desktopFiles.save(this.exportSnapshot, this.desktopSavedFile == null ? this.exportedFile : this.desktopSavedFile);
-               this.exportStatus = "请选择CSV保存位置。\n取消后仍可在这里重试，游戏内副本会保留。";
+               this.exportStatus = "请选择" + this.exportFormat() + "保存位置。";
                return;
             }
 
             boolean var1 = StudyExportSave.request(this.exportSnapshot, this.exportedFile);
-            this.exportStatus = var1 ? "已请求系统另存为，尚未确认目标文件写入。\n若保存后仍是0B，请复制下方完整CSV另存。" : "未能打开系统保存窗口；源CSV已保留。\n可复制完整CSV，粘贴到文本编辑器另存为.csv。";
+            this.exportStatus = var1 ? "已请求系统另存为，请确认目标文件已写入。" : "未能打开系统保存窗口，可重试浏览器下载。";
          } catch (SecurityException | IOException var2) {
             VocabularySpire.log("verify study CSV before save", var2);
-            this.exportStatus = "源CSV校验或重建失败，未请求系统保存。\n仍可复制完整CSV；请检查可用空间后重试。";
+            this.exportStatus = "文件校验或重建失败，请检查可用空间后重试。";
          }
       }
    }
 
    private void copyExport() {
       try {
-         if (this.exportSnapshot == null) {
-            throw new IOException("没有CSV快照");
+         if (this.exportSnapshot == null || "ZIP".equals(this.exportFormat())) {
+            throw new IOException("没有可复制的文本表格");
          }
 
          Gdx.app.getClipboard().setContents(this.exportSnapshot.text());
-         this.exportStatus = "完整CSV已复制（" + this.exportSnapshot.wordCount() + "词）。\n请粘贴到文本编辑器，以UTF-8编码另存为.csv。";
+         this.exportStatus = "完整表格已复制（" + this.exportSnapshot.wordCount() + "词）。\n请以 UTF-8 编码另存为 ." + this.exportSnapshot.extension() + "。";
       } catch (LinkageError | Exception var1) {
          this.exportStatus = "复制失败；快照仍保留，可重试系统保存。";
       }
@@ -3639,52 +3873,7 @@ public final class Overlay {
          } else if (this.mode == Overlay.Mode.GUIDE) {
             this.drawGuide025(var1);
          } else if (this.mode == Overlay.Mode.SCOPE) {
-            String var274 = this.nextRunBook == null
-               ? "默认全选 · 确认后按新词学习所选组"
-               : "已预选「" + shorten(this.nextRunBook.name, 31) + "」· " + this.nextRunBook.chapters.size() + " 组";
-            Color var172 = this.palette.HEADING;
-            float var152 = 0.85F;
-            float var130 = 50.0F;
-            float var107 = 1000.0F;
-            float var83 = 285.0F;
-            String var60 = var274;
-            boolean var192 = this.mode == Overlay.Mode.CHALLENGE && this.challenge != null && this.challenge.error() == null && this.challenge.opening();
-            if (this.mode != Overlay.Mode.GUIDE && !var192 || !var60.equals(this.screenTitle())) {
-               if (this.mode == Overlay.Mode.DEATH_CHECK
-                  && this.journey != null
-                  && this.journey.error() == null
-                  && this.journey.death() != null
-                  && "CHOICE".equals(this.journey.death().stage)) {
-                  var172 = this.palette.ON_COVER;
-               }
-
-               String var212 = var60.replace("确认后会清除本批的答题进度与错词。\n下次可以从本批起点重新选择词数。", "取消本批后，已刷记录仍会保留。\n下次将从未刷的单词继续，可在完成页重新开始一轮。");
-               this.fitLabel(var1, var212, var83, var107, var130, var152, var172);
-               Object var251 = null;
-               var251 = null;
-            }
-
-            var172 = this.palette.MUTED;
-            var152 = 0.74F;
-            var130 = 45.0F;
-            var107 = 1000.0F;
-            var83 = 240.0F;
-            var60 = "确认后重学所选组。词表范围在本局锁定。";
-            var192 = this.mode == Overlay.Mode.CHALLENGE && this.challenge != null && this.challenge.error() == null && this.challenge.opening();
-            if (this.mode != Overlay.Mode.GUIDE && !var192 || !var60.equals(this.screenTitle())) {
-               if (this.mode == Overlay.Mode.DEATH_CHECK
-                  && this.journey != null
-                  && this.journey.error() == null
-                  && this.journey.death() != null
-                  && "CHOICE".equals(this.journey.death().stage)) {
-                  var172 = this.palette.ON_COVER;
-               }
-
-               String var213 = var60.replace("确认后会清除本批的答题进度与错词。\n下次可以从本批起点重新选择词数。", "取消本批后，已刷记录仍会保留。\n下次将从未刷的单词继续，可在完成页重新开始一轮。");
-               this.fitLabel(var1, var213, var83, var107, var130, var152, var172);
-               Object var253 = null;
-               var253 = null;
-            }
+            this.drawRunScope(var1);
          } else if (this.mode == Overlay.Mode.ROOM_SETTINGS) {
             this.label(var1, "基础题量：" + this.storage.roomBaseQuestions, 190.0F, 1000.0F, 1.4F, this.palette.HEADING);
             this.label(
@@ -3781,27 +3970,12 @@ public final class Overlay {
                var249 = null;
             }
          } else if (this.mode == Overlay.Mode.EXPORT_CHOICE) {
-            Color var169 = this.palette.MUTED;
-            float var149 = 0.92F;
-            float var127 = 50.0F;
-            float var104 = 1060.0F;
-            float var80 = 245.0F;
-            String var57 = "总结词组 · 本局错词每 20 词一组，并导入游戏词表。";
-            boolean var189 = this.mode == Overlay.Mode.CHALLENGE && this.challenge != null && this.challenge.error() == null && this.challenge.opening();
-            if (this.mode != Overlay.Mode.GUIDE && !var189 || !var57.equals(this.screenTitle())) {
-               if (this.mode == Overlay.Mode.DEATH_CHECK
-                  && this.journey != null
-                  && this.journey.error() == null
-                  && this.journey.death() != null
-                  && "CHOICE".equals(this.journey.death().stage)) {
-                  var169 = this.palette.ON_COVER;
-               }
-
-               String var209 = var57.replace("确认后会清除本批的答题进度与错词。\n下次可以从本批起点重新选择词数。", "取消本批后，已刷记录仍会保留。\n下次将从未刷的单词继续，可在完成页重新开始一轮。");
-               this.fitLabel(var1, var209, var80, var104, var127, var149, var169);
-               Object var245 = null;
-               var245 = null;
-            }
+            this.label(var1, "（总结词组中的错题并加入词表）", -94, 900, 0.76F, this.palette.MUTED);
+         } else if (this.mode == Overlay.Mode.EXPORT_BOOKS) {
+            this.label(var1, this.catalog.parts.isEmpty() ? "暂无可导出的词表" : "可多选 · 每个词表生成一份完整文件", 268, 980, 0.89F, this.palette.HEADING);
+         } else if (this.mode == Overlay.Mode.EXPORTED_BOOKS) {
+            this.label(var1, "已生成 " + this.exportedWordbooks.size() + " 份文件 · 点击文件可另存或下载", 268, 980, 0.89F, this.palette.HEADING);
+            this.fitLabel(var1, this.exportStatus, -218, 950, 55, 0.82F, this.palette.MUTED);
          } else if (this.journalSettings()) {
             this.journalStatus(var1);
          } else if (this.mode == Overlay.Mode.EXAM_SETTINGS) {
@@ -3857,7 +4031,7 @@ public final class Overlay {
             var123 = 82.0F;
             var100 = 980.0F;
             var76 = 145.0F;
-            var53 = "总结词组会把本局错词按每 20 词一组加入词表，并保存 CSV。";
+            var53 = "总结词组中的错题并加入词表。每 20 词一章，并保存 CSV。";
             var185 = this.mode == Overlay.Mode.CHALLENGE && this.challenge != null && this.challenge.error() == null && this.challenge.opening();
             if (this.mode != Overlay.Mode.GUIDE && !var185 || !var53.equals(this.screenTitle())) {
                if (this.mode == Overlay.Mode.DEATH_CHECK
@@ -3898,7 +4072,8 @@ public final class Overlay {
          } else if (this.mode == Overlay.Mode.EXPORT) {
             this.label(
                var1,
-               this.screeningExport ? "仅本轮点了没有记住的词" : (this.reportExport ? "本局学习报告（独立保存）" : (this.storage.reviewMode ? "仅导出累计错误单词" : "错误最多的词排在前面")),
+               this.wordbookExport != null ? shorten(this.wordbookExport.name, 44)
+                  : this.screeningExport ? "仅本轮点了没有记住的词" : (this.reportExport ? "本局学习报告（独立保存）" : (this.storage.reviewMode ? "仅导出累计错误单词" : "错误最多的词排在前面")),
                285.0F,
                1040.0F,
                0.95F,
@@ -3906,6 +4081,9 @@ public final class Overlay {
             );
             String var270 = (this.exportSnapshot == null ? "" : "导出快照：" + this.exportSnapshot.wordCount() + " 词 · " + this.exportSnapshot.byteCount() + " 字节\n")
                + this.exportStatus;
+            if (this.desktopFiles != null && this.desktopFiles.importMayBeBehind()) {
+               var270 += "\n若文件窗口被游戏遮住，请按 Alt+Tab 切换。";
+            }
             Color var163 = this.palette.TEXT;
             float var143 = 0.88F;
             float var121 = 100.0F;
@@ -3929,7 +4107,7 @@ public final class Overlay {
             }
 
             File var38 = this.desktopSavedFile == null ? this.exportedFile : this.desktopSavedFile;
-            var270 = var38 == null ? "" : (this.desktopSavedFile == null ? "游戏内CSV副本：\n" : "另存为CSV：\n") + var38.getAbsolutePath();
+            var270 = var38 == null ? "" : (this.desktopSavedFile == null ? "文件位置\n" : "另存位置\n") + var38.getAbsolutePath();
             var163 = this.palette.MUTED;
             var143 = 0.64F;
             var121 = 54.0F;
@@ -4274,7 +4452,7 @@ public final class Overlay {
             case GUIDE:
                return "功能引导";
             case SCOPE:
-               return "新局学习范围";
+               return this.scopePart == null ? "新局词表" : "选择章节";
             case ACT_REVIEW:
                ActReview var1 = this.journey == null ? null : this.journey.run.state().actReview;
                return var1 != null && var1.finished() ? "跨幕试炼 · 结算" : "跨幕试炼 · 第" + (var1 == null ? 0 : var1.act) + "幕";
@@ -4298,6 +4476,10 @@ public final class Overlay {
                return "导入与导出";
             case EXPORT_CHOICE:
                return "导出学习数据";
+            case EXPORT_BOOKS:
+               return "选择要导出的词表";
+            case EXPORTED_BOOKS:
+               return "已导出的词表";
             case QUIZ:
                return this.reason;
             case BROWSER:
@@ -4333,7 +4515,7 @@ public final class Overlay {
             case EXAM_SETTINGS:
                return "四级考试设置";
             case EXPORT:
-               return this.reportExport ? "导出本局报告" : "导出学习记录";
+               return this.wordbookExport != null ? "导出词表" : this.reportExport ? "导出本局报告" : "导出学习记录";
             case RIVER_CHECK:
                return "逆流河 · 战前抽查";
             case REALM:
@@ -4412,7 +4594,7 @@ public final class Overlay {
             return 1.0F;
          } else {
             Chapter var1 = this.session.course.chapters.get(this.session.chapterIndex());
-            return (float)this.progress.completedCount(var1) / Math.max(1, var1.words.size());
+            return (float)this.session.completedCount(this.session.chapterIndex()) / Math.max(1, var1.words.size());
          }
       } else if (this.mode == Overlay.Mode.RIVER_CHECK) {
          return (float)this.riverRealm.review().index / Math.max(1, this.riverRealm.review().questions.size());
@@ -5307,12 +5489,12 @@ public final class Overlay {
       this.buttons.clear();
 
       for (int var1 = 0; var1 < GuideContent025.TITLES.length; var1++) {
-         float var2 = GuideContent025.X[var1] == 0 ? -820.0F : -525.0F;
+         float var2 = GuideContent025.X[var1] == 0 ? -820.0F : -540.0F;
          Overlay.Button var3 = this.button(
             GuideContent025.TITLES[var1],
             var2,
             GuideContent025.Y[var1],
-            280.0F,
+            265.0F,
             52.0F,
             Patch022.action(this, "selectGuide025", new Class[]{int.class}, new Object[]{var1})
          );
@@ -5379,6 +5561,11 @@ public final class Overlay {
       boolean var4 = var2.guideActive025;
       Color var5 = !var4 && !var3 ? this.palette.LINE : this.palette.BRASS;
       Color var6 = var4 ? this.palette.COVER : (var3 ? this.palette.INSET : this.palette.PALE);
+      if (var4) {
+         float padding = 4.0F * this.scale;
+         this.rounded(var1, var2.x - padding, var2.y - 6.0F * this.scale,
+            var2.w + 2.0F * padding, var2.h + 2.0F * padding, 13.0F * this.scale, this.palette.SHADOW);
+      }
       this.rounded(var1, var2.x, var2.y, var2.w, var2.h, 10.0F * this.scale, var5);
       this.rounded(
          var1, var2.x + 2.0F * this.scale, var2.y + 2.0F * this.scale, var2.w - 4.0F * this.scale, var2.h - 4.0F * this.scale, 8.0F * this.scale, var6
@@ -5545,6 +5732,8 @@ public final class Overlay {
       DIFFICULTY,
       TRANSFER,
       EXPORT_CHOICE,
+      EXPORT_BOOKS,
+      EXPORTED_BOOKS,
       QUIZ,
       BROWSER,
       MESSAGE,

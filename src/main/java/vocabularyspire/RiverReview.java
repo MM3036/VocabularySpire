@@ -1,6 +1,7 @@
 package vocabularyspire;
 
 import java.util.*;
+import java.util.function.Predicate;
 
 /** Frozen mastered-only pool; every answer is journaled before the global record is changed. */
 public final class RiverReview {
@@ -8,10 +9,13 @@ public final class RiverReview {
     public int index, correct;
     public ArrayList<ExamSession.Question> questions = new ArrayList<ExamSession.Question>();
     static RiverReview create(String battle, Course course, MasteryProgress progress, Random random) {
+        return create(battle, course, progress::mastered, random);
+    }
+    static RiverReview create(String battle, Course course, Predicate<String> mastered, Random random) {
         RiverReview r = new RiverReview(); r.battleKey = battle;
         Set<String> seen = new HashSet<String>();
         for (Chapter c : course.chapters) for (int i = 0; i < c.words.size(); i++) {
-            String key = c.wordKey(i); if (!progress.mastered(key) || !seen.add(key)) continue;
+            String key = c.wordKey(i); if (!mastered.test(key) || !seen.add(key)) continue;
             Word word = c.words.get(i); ExamSession.Question q = new ExamSession.Question();
             q.key = key; q.english = word.english; q.meaning = word.meaning; q.wasMastered = true; r.questions.add(q);
         }
@@ -33,6 +37,11 @@ public final class RiverReview {
         observed.failures = q.after.forgotten; observed.remembered = q.after.remembered;
         observed.failureStreak = q.after.failureStreak; observed.masteryStreak = q.after.streak; observed.passed = true;
         next.observation(q.key, observed);
+        if (next.isolatedStudy) {
+            int streak = next.streak(q.key);
+            next.streak(q.key, yes ? Math.min(MasteryProgress.TARGET, Math.max(0, streak) + 1)
+                : streak == -Integer.MAX_VALUE ? streak : Math.min(0, streak) - 1);
+        }
         if (!yes) {
             int prior = next.runFailures.containsKey(q.key) ? next.runFailures.get(q.key) : 0;
             next.runFailures.put(q.key, prior == Integer.MAX_VALUE ? prior : prior + 1);

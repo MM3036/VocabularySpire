@@ -12,7 +12,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent
 RESOURCES = ROOT / "src/main/resources"
 SCENE_ART = {"lesson.jpg", "root10.jpg", "opening.jpg", "revival-choice.jpg"}
-TESTS = ("Regression022", "Compatibility022", "GuideUi025", "Revival024")
+TESTS = ("Regression022", "Compatibility022", "GuideUi025", "Revival024", "ScopeExport027", "NewRun028")
 
 
 def run(java, arguments, cwd=ROOT):
@@ -85,7 +85,7 @@ def main():
     args.ecj_jar = args.ecj_jar.resolve()
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    target = dist / "VocabularySpire-0.16.26-source-build.jar"
+    target = dist / "VocabularySpire-0.16.28-source-build.jar"
     with tempfile.TemporaryDirectory(prefix="vocabularyspire-", dir=dist) as draft:
         temporary = Path(draft)
         classes = temporary / "classes"

@@ -200,6 +200,7 @@ public final class VocabularySpire
       this.pendingBattle = null;
       this.realmSelection = false;
       this.scopeLoadGeneration = this.journeyRun.loadGeneration();
+      this.approvalRun.reset();
       if (this.riverRealm != null) {
          this.riverRealm.reset();
       }
@@ -580,7 +581,7 @@ public final class VocabularySpire
                      instance.journeyRun.bind(instance.examGame.player(), instance.examGame.signature());
                      instance.scopeLoadGeneration = instance.journeyRun.loadGeneration();
                      JourneyRunSave.State var0 = instance.journeyRun.state();
-                     if (var0.initialized || var0.scopeResetToken != null || !var0.challengeEnabled) {
+                     if (var0.initialized || var0.selectedChapters != null || var0.scopeResetToken != null || !var0.challengeEnabled) {
                         instance.overlay.resumeRun();
                      }
                   }

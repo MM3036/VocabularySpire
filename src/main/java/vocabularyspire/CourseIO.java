@@ -183,8 +183,8 @@ public final class CourseIO {
                      }
 
                      var1.add(new CourseIO.Source(var9, var10));
-                     if (var1.size() > 512) {
-                        throw new IOException("最多导入 512 个章节");
+                     if (var1.size() > Course.MAX_CHAPTERS) {
+                        throw new IOException("最多导入 " + Course.MAX_CHAPTERS + " 个章节");
                      }
                   }
                }

@@ -8,7 +8,6 @@ import java.util.Iterator;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
-import java.util.UUID;
 import java.util.Map.Entry;
 
 final class JourneyController {
@@ -105,16 +104,18 @@ final class JourneyController {
          }
 
          this.ui.applyScope(this.state().selectedChapters);
-         if (this.state().scopeResetToken != null && !this.state().scopeReady) {
-            long var2 = this.ui.progress().revision();
-            this.ui.progress().clearSelected(this.ui.course(), this.state().scopeResetToken);
-            if (!this.state().scopeReady || var2 != this.ui.progress().revision()) {
+         if (this.state().selectedChapters != null && !this.state().scopeReady) {
+            if (this.state().scopeResetToken != null) {
+               // Finish an interrupted scope reset written by an older version.
+               this.ui.progress().clearSelected(this.ui.course(), this.state().scopeResetToken);
                this.ui.storage.saveProgress(this.ui.progress());
                this.ui.refreshLearning();
-               JourneyRunSave.State var4 = this.run.copy();
-               var4.scopeReady = true;
-               this.commit(var4);
+            } else {
+               this.ui.storage.saveRunSelection(this.ui.notebookCourse(), this.state().selectedChapters);
             }
+            JourneyRunSave.State confirmed = this.run.copy();
+            confirmed.scopeReady = true;
+            this.commit(confirmed);
          }
 
          if (this.state().rulesVersion < 1) {
@@ -207,8 +208,9 @@ final class JourneyController {
 
          this.run.bind(this.game.player(), this.game.signature());
          JourneyRunSave.State var2 = this.run.copy();
+         var2.isolatedStudy = true;
          var2.selectedChapters = new HashSet<>(var1);
-         var2.scopeResetToken = UUID.randomUUID().toString();
+         var2.scopeResetToken = null;
          var2.scopeReady = false;
          this.commit(var2);
          this.ensure();
@@ -344,17 +346,16 @@ final class JourneyController {
       var1.studyRuleSignature = this.ui.activeRules().signature();
       var1.rewardRemainder = 0;
 
-      for (Chapter var2 : this.ui.course().chapters) {
-         for (int var4 = 0; var4 < var2.words.size(); var4++) {
-            String var5 = var2.wordKey(var4);
-            MasteryProgress.Record var6 = this.ui.progress().get(var5);
-            JourneyRunSave.ProgressObservation var7 = new JourneyRunSave.ProgressObservation();
-            var7.failures = var6.forgotten;
-            var7.remembered = var6.remembered;
-            var7.failureStreak = var6.failureStreak;
-            var7.masteryStreak = var6.streak;
-            var7.passed = var6.passed || var6.streak >= 3;
-            var1.observation(var5, var7);
+      if (!var1.isolatedStudy) {
+         for (String key : this.allKeys(this.ui.course())) {
+            MasteryProgress.Record record = this.ui.progress().get(key);
+            JourneyRunSave.ProgressObservation value = new JourneyRunSave.ProgressObservation();
+            value.failures = record.forgotten;
+            value.remembered = record.remembered;
+            value.failureStreak = record.failureStreak;
+            value.masteryStreak = record.streak;
+            value.passed = record.passed || record.streak >= 3;
+            var1.observation(key, value);
          }
       }
 
@@ -401,11 +402,35 @@ final class JourneyController {
 
    int nextLoss(String var1) {
       StudyHealthRules var2 = this.ui.activeRules();
+      if (this.state().isolatedStudy) {
+         return var2.nextLoss(this.localErrors(var1, var2.consecutive));
+      }
       MasteryProgress.Record var3 = this.ui.progress().get(var1);
       int var4 = var2.consecutive
          ? var3.failureStreak
          : (this.lifetimeFailures ? var3.forgotten : (this.state().runFailures.containsKey(var1) ? this.state().runFailures.get(var1) : 0));
       return var2.nextLoss(var4);
+   }
+
+   int localErrors(String key, boolean consecutive) {
+      return consecutive ? Math.max(0, -this.state().streak(key)) : this.state().runFailures.getOrDefault(key, 0);
+   }
+
+   boolean restartChapterStudy(Course course, boolean rapidOnly) {
+      if (!this.state().isolatedStudy || this.terminal()) return true;
+      try {
+         JourneyRunSave.State next = this.run.copy();
+         for (String key : this.allKeys(course)) {
+            next.rapidChecks.remove(key);
+            if (!rapidOnly && next.streak(key) > 0) next.streak(key, 0);
+         }
+         next.runMasteryRevision++;
+         this.commit(next);
+         return true;
+      } catch (LinkageError | Exception error) {
+         this.fail(error);
+         return false;
+      }
    }
 
    void courseChanged() {
@@ -529,7 +554,7 @@ final class JourneyController {
    }
 
    private boolean award() throws Exception {
-      if (this.checkedCourse == this.ui.course() && this.checkedVersion == this.ui.progress().revision()) {
+      if (this.checkedCourse == this.ui.course() && this.checkedVersion == this.state().masteryRevision(this.ui.progress())) {
          return false;
       } else {
          int var1 = this.game.learningRelicStage();
@@ -545,7 +570,7 @@ final class JourneyController {
          }
 
          for (int var9 : LearningRelics.STAGES) {
-            if (var9 > 0 && ChapterMilestones.completed(this.ui.course(), this.ui.progress(), var9)) {
+            if (var9 > var3 && ChapterMilestones.completed(this.ui.course(), key -> this.state().mastered(key, this.ui.progress()), var9)) {
                var3 = Math.max(var3, var9);
             }
          }
@@ -578,7 +603,7 @@ final class JourneyController {
          }
 
          this.checkedCourse = this.ui.course();
-         this.checkedVersion = this.ui.progress().revision();
+         this.checkedVersion = this.state().masteryRevision(this.ui.progress());
          return var11;
       }
    }
@@ -631,6 +656,11 @@ final class JourneyController {
                return true;
             } else {
                this.ensure();
+               if (this.state().isolatedStudy) {
+                  this.syncPenalties(var1);
+                  if (!this.terminal) this.award();
+                  return !this.terminal && this.error == null;
+               }
                this.compactZeroBaselines();
                int var4 = this.ui.progress().target();
                boolean var5 = var2.streak < var4 && var3.streak >= var4;
@@ -676,6 +706,9 @@ final class JourneyController {
          int var13 = var12.forgotten;
          JourneyRunSave.ProgressObservation var14 = var2.observation(var10);
          int var15 = var14.masteryStreak;
+         int localBefore = var2.streak(var10);
+         int newCorrect = Math.max(0, var12.remembered - var14.remembered);
+         int newMisses = Math.max(0, var13 - var14.failures);
          if (var15 != var12.streak) {
             var14.masteryStreak = var12.streak;
             var7 = true;
@@ -691,6 +724,15 @@ final class JourneyController {
             if (var8.consecutive) {
                var21 = var12.failureStreak;
                var20 = var14.remembered == var12.remembered ? var14.failureStreak : Math.max(0, var21 - (var13 - var16));
+            }
+            if (var2.isolatedStudy) {
+               var20 = var8.consecutive ? Math.max(0, -localBefore) : var18;
+               var21 = var8.consecutive ? addCount(var20, newMisses) : var19;
+               if (var8.consecutive && newCorrect > 0) {
+                  // A recovery may contain both outcomes. Only the trailing misses can form the current streak.
+                  var20 = 0;
+                  var21 = Math.min(newMisses, var12.failureStreak);
+               }
             }
 
             var3 = Math.min(2147483647L, var3 + var8.lossBetween(var20, var21));
@@ -708,22 +750,34 @@ final class JourneyController {
             var7 = true;
          }
 
+         int target = this.ui.progress().target();
+         boolean firstPass = false;
+         if (var2.isolatedStudy && (newCorrect > 0 || newMisses > 0)) {
+            // A correct answer can continue the learner's existing streak. Current-run
+            // mastery starts only once that word has actually been answered in this run.
+            int localAfter = var12.failureStreak == 0 ? var12.streak
+               : newCorrect == 0 ? -addCount(Math.max(0, -localBefore), newMisses)
+               : -Math.min(newMisses, var12.failureStreak);
+            var2.streak(var10, localAfter);
+            if (this.ui.progress().reviewMode()) var2.markRapidCheck(var10);
+            firstPass = localAfter >= target && var2.runPasses.put(var10, true) == null
+               && var2.runFailures.getOrDefault(var10, 0) <= var8.rewardMaxErrors;
+         }
+
          if (var12.passed && !var14.passed) {
             var14.passed = true;
             var7 = true;
-            if (var15 < this.ui.progress().target()
-               && var12.streak >= this.ui.progress().target()
-               && var12.remembered >= this.ui.progress().target()
-               && var12.passErrors <= var8.rewardMaxErrors) {
-               if (var2.qualifyingWords < Integer.MAX_VALUE) {
-                  var2.qualifyingWords++;
-               }
-
-               var2.rewardRemainder++;
-               if (var2.rewardRemainder >= var8.rewardEvery) {
-                  var2.rewardRemainder = var2.rewardRemainder - var8.rewardEvery;
-                  var5 = Math.min(2147483647L, var5 + var8.rewardHp);
-               }
+            if (!var2.isolatedStudy) {
+               firstPass = var15 < target && var12.streak >= target && var12.remembered >= target
+                  && var12.passErrors <= var8.rewardMaxErrors;
+            }
+         }
+         if (firstPass) {
+            var2.qualifyingWords = addCount(var2.qualifyingWords, 1);
+            var2.rewardRemainder++;
+            if (var2.rewardRemainder >= var8.rewardEvery) {
+               var2.rewardRemainder -= var8.rewardEvery;
+               var5 = Math.min(Integer.MAX_VALUE, var5 + var8.rewardHp);
             }
          }
 
@@ -752,6 +806,10 @@ final class JourneyController {
             }
          }
       }
+   }
+
+   private static int addCount(int before, int added) {
+      return (int)Math.min(Integer.MAX_VALUE, (long)before + added);
    }
 
    private Iterable<String> allKeys(Course var1) {
@@ -789,7 +847,7 @@ final class JourneyController {
                   } else if (!this.state().blessingUsed && this.game.learningRelicStage() >= 4) {
                      JourneyRunSave.State var1 = this.run.copy();
                      var1.blessingUsed = true;
-                     var1.death = DeathReview.create(this.game.battleKey(), this.ui.course(), this.ui.progress(), this.random);
+                     var1.death = DeathReview.create(this.game.battleKey(), this.ui.course(), key -> var1.mastered(key, this.ui.progress()), this.random);
                      var1.death.healthRules = this.ui.activeRules().copy();
                      this.game.holdDeath();
                      this.ui.cancelCardExamForDeath();
@@ -845,8 +903,8 @@ final class JourneyController {
       if (this.pendingGrades) {
          this.death().replay(this.ui.progress());
          this.ui.storage.saveProgress(this.ui.progress());
-         this.ui.refreshLearning();
          this.syncPenalties();
+         this.ui.refreshLearning();
          this.pendingGrades = false;
          if (this.terminal) {
             return;
@@ -1029,7 +1087,7 @@ final class JourneyController {
             return;
          }
 
-         if (this.ui.selectingScope() && this.state().scopeResetToken != null) {
+         if (this.ui.selectingScope() && this.state().selectedChapters != null) {
             this.ensure();
             this.ui.scopeConfirmed();
             return;
@@ -1075,6 +1133,7 @@ final class JourneyController {
                this.award();
             }
 
+            this.ui.refreshLearning();
             this.ui.journeyRetryFinished();
          }
       } catch (LinkageError | Exception var2) {

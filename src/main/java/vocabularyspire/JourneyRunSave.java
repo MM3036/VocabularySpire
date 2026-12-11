@@ -179,6 +179,12 @@ public final class JourneyRunSave implements CustomSavable<JourneyRunSave.State>
       public HashMap<String, String> observations = new HashMap<>();
       public HashMap<String, Integer> observedFailures = new HashMap<>();
       public HashMap<String, Integer> runFailures = new HashMap<>();
+      // Present on new runs; saves already in progress keep their original calculation.
+      public boolean isolatedStudy;
+      public HashMap<String, Integer> runStreaks = new HashMap<>();
+      public HashMap<String, Boolean> runPasses = new HashMap<>();
+      public HashMap<String, Boolean> rapidChecks = new HashMap<>();
+      public long runMasteryRevision;
       public HashMap<String, Integer> reportOnlyFailures = new HashMap<>();
       public HashMap<String, Integer> observedRemembered = new HashMap<>();
       public HashMap<String, Integer> observedFailureStreaks = new HashMap<>();
@@ -208,6 +214,36 @@ public final class JourneyRunSave implements CustomSavable<JourneyRunSave.State>
       public LessonSession lesson;
       public NotebookState notebook = new NotebookState();
       public RiverState river = new RiverState();
+
+      int streak(String key) {
+         return this.runStreaks.getOrDefault(key, 0);
+      }
+
+      void streak(String key, int streak) {
+         if (this.streak(key) != streak) {
+            if (streak == 0) this.runStreaks.remove(key);
+            else this.runStreaks.put(key, streak);
+            this.runMasteryRevision++;
+         }
+      }
+
+      boolean mastered(String key, MasteryProgress learning) {
+         if (!this.isolatedStudy) return learning.mastered(key);
+         return this.streak(key) >= learning.target() && (!learning.reviewMode() || this.rapidChecks.containsKey(key));
+      }
+
+      boolean completed(String key, MasteryProgress learning) {
+         if (!this.isolatedStudy) return learning.completed(key);
+         return learning.reviewMode() ? this.rapidChecks.containsKey(key) : this.mastered(key, learning);
+      }
+
+      void markRapidCheck(String key) {
+         if (this.rapidChecks.put(key, true) == null) this.runMasteryRevision++;
+      }
+
+      long masteryRevision(MasteryProgress learning) {
+         return this.isolatedStudy ? this.runMasteryRevision * 2 + (learning.reviewMode() ? 1 : 0) : learning.revision();
+      }
 
       JourneyRunSave.ProgressObservation observation(String var1) {
          String var2 = this.observations.get(var1);

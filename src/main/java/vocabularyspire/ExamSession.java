@@ -1,6 +1,7 @@
 package vocabularyspire;
 
 import java.util.*;
+import java.util.function.Predicate;
 
 /** A fixed 20-question sample and one fixed lottery roll, persisted before play. */
 public final class ExamSession {
@@ -30,11 +31,14 @@ public final class ExamSession {
     }
 
     public static ExamSession create(String battle, Course course, MasteryProgress progress, Random random, int initialFailurePercent) {
+        return create(battle, course, progress::mastered, random, initialFailurePercent);
+    }
+    static ExamSession create(String battle, Course course, Predicate<String> mastered, Random random, int initialFailurePercent) {
         List<Question> known = new ArrayList<Question>(), unknown = new ArrayList<Question>();
         for (Chapter chapter : course.chapters) for (int i = 0; i < chapter.words.size(); i++) {
             Word word = chapter.words.get(i); Question q = new Question();
             q.key = chapter.wordKey(i); q.english = word.english; q.meaning = word.meaning;
-            q.wasMastered = progress.mastered(q.key);
+            q.wasMastered = mastered.test(q.key);
             (q.wasMastered ? known : unknown).add(q);
         }
         if (known.isEmpty() && unknown.isEmpty()) throw new IllegalArgumentException("本局学习范围没有可用词条，考试机会保留");

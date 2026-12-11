@@ -1,6 +1,7 @@
 package vocabularyspire;
 
 import java.util.*;
+import java.util.function.Predicate;
 
 /** The mastered pool is frozen at death; misses do not remove questions mid-check. */
 public final class DeathReview {
@@ -18,10 +19,13 @@ public final class DeathReview {
     public boolean declined;
     public ArrayList<ExamSession.Question> questions = new ArrayList<ExamSession.Question>();
     public static DeathReview create(String battle, Course course, MasteryProgress progress, Random random) {
+        return create(battle, course, progress::mastered, random);
+    }
+    static DeathReview create(String battle, Course course, Predicate<String> mastered, Random random) {
         DeathReview review = new DeathReview(); review.battleKey = battle;
         for (Chapter chapter : course.chapters) for (int i = 0; i < chapter.words.size(); i++) {
             String key = chapter.wordKey(i);
-            if (!progress.mastered(key)) continue;
+            if (!mastered.test(key)) continue;
             Word word = chapter.words.get(i); ExamSession.Question q = new ExamSession.Question();
             q.key = key; q.english = word.english; q.meaning = word.meaning; q.wasMastered = true;
             review.questions.add(q);

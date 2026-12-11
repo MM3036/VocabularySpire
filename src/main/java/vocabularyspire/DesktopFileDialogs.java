@@ -11,13 +11,13 @@ import javax.swing.JOptionPane;
 /** Loaded by reflection only after the desktop/Amethyst check. Never opened on the game thread. */
 public final class DesktopFileDialogs implements DesktopFiles.Dialogs {
     @Override public File select(final boolean save, final File initial, final DesktopFiles.Request request) throws Exception {
-        if (!save && System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
+        if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
             try {
-                return WindowsImportDialog.select(initial, request);
+                return WindowsImportDialog.select(save, initial, request);
             } catch (Exception | LinkageError e) {
                 if (request.cancelled()) return null;
                 request.importMayBeBehind = true;
-                VocabularySpire.log("owned Windows import dialog unavailable; using AWT", e);
+                VocabularySpire.log("owned Windows file dialog unavailable; using AWT", e);
             }
         }
         final File[] selected = {null};
@@ -26,7 +26,7 @@ public final class DesktopFileDialogs implements DesktopFiles.Dialogs {
                 if (request.cancelled()) return;
                 File directory = initial.isDirectory() ? initial : initial.getAbsoluteFile().getParentFile();
                 final FileDialog dialog = new FileDialog((Frame) null,
-                        save ? "保存 VocabularySpire 学习记录 CSV" : "选择词表文件（TXT / TSV / CSV / ZIP）",
+                        save ? "选择导出文件的保存位置" : "选择词表文件（TXT / TSV / CSV / ZIP）",
                         save ? FileDialog.SAVE : FileDialog.LOAD);
                 dialog.setAlwaysOnTop(true);
                 if (directory != null) dialog.setDirectory(directory.getAbsolutePath());
@@ -52,7 +52,7 @@ public final class DesktopFileDialogs implements DesktopFiles.Dialogs {
                 if (request.cancelled()) return;
                 JOptionPane pane = new JOptionPane("文件已经存在，是否替换？\n" + file.getAbsolutePath(),
                         JOptionPane.WARNING_MESSAGE, JOptionPane.YES_NO_OPTION);
-                final javax.swing.JDialog dialog = pane.createDialog(null, "确认替换 CSV 文件");
+                final javax.swing.JDialog dialog = pane.createDialog(null, "确认替换导出文件");
                 dialog.setAlwaysOnTop(true);
                 request.onClose(() -> EventQueue.invokeLater(dialog::dispose));
                 try {

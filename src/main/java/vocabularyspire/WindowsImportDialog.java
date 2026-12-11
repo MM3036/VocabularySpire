@@ -27,7 +27,7 @@ public final class WindowsImportDialog {
 
     private WindowsImportDialog() {}
 
-    static File select(File initial, DesktopFiles.Request request) throws Exception {
+    static File select(boolean save, File initial, DesktopFiles.Request request) throws Exception {
         if (request.cancelled()) return null;
         Pointer owner = gameWindow();
         User32 user32 = (User32) Native.loadLibrary("user32", User32.class);
@@ -44,8 +44,14 @@ public final class WindowsImportDialog {
         options.file.clear((long) options.fileCapacity * Native.WCHAR_SIZE);
         File directory = initial.isDirectory() ? initial : initial.getAbsoluteFile().getParentFile();
         if (directory != null) options.directory = new WString(directory.getAbsolutePath());
-        options.title = new WString("选择词表文件（TXT / TSV / CSV / ZIP）");
-        options.flags = OFN_NOCHANGEDIR | OFN_ENABLEHOOK | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_EXPLORER | OFN_ENABLESIZING;
+        options.title = new WString(save ? "选择导出文件的保存位置" : "选择词表文件（TXT / TSV / CSV / ZIP）");
+        options.flags = OFN_NOCHANGEDIR | OFN_ENABLEHOOK | OFN_PATHMUSTEXIST | OFN_EXPLORER | OFN_ENABLESIZING;
+        if (save) {
+            options.file.setWideString(0, initial.getName());
+            options.defaultExtension = new WString(initial.getName().substring(initial.getName().lastIndexOf('.') + 1));
+        } else {
+            options.flags |= OFN_FILEMUSTEXIST;
+        }
 
         AtomicReference<Pointer> dialogWindow = new AtomicReference<>();
         Runnable close = () -> {
@@ -63,11 +69,11 @@ public final class WindowsImportDialog {
         request.onClose(close);
         try {
             if (request.cancelled()) return null;
-            VocabularySpire.log("owned Windows import dialog requested");
-            boolean selected = dialogs.GetOpenFileNameW(options);
+            VocabularySpire.log(save ? "owned Windows save dialog requested" : "owned Windows import dialog requested");
+            boolean selected = save ? dialogs.GetSaveFileNameW(options) : dialogs.GetOpenFileNameW(options);
             int error = selected ? 0 : dialogs.CommDlgExtendedError();
             if (request.cancelled()) return null;
-            if (error != 0) throw new IOException("GetOpenFileNameW failed (0x" + Integer.toHexString(error) + ")");
+            if (error != 0) throw new IOException("Windows file dialog failed (0x" + Integer.toHexString(error) + ")");
             return selected ? new File(options.file.getWideString(0)) : null;
         } finally {
             dialogWindow.set(null);
@@ -104,6 +110,7 @@ public final class WindowsImportDialog {
 
     public interface CommonDialog extends StdCallLibrary {
         boolean GetOpenFileNameW(OpenFileName options);
+        boolean GetSaveFileNameW(OpenFileName options);
         int CommDlgExtendedError();
     }
 
@@ -119,7 +126,8 @@ public final class WindowsImportDialog {
         public WString directory, title;
         public int flags;
         public short fileOffset, fileExtension;
-        public Pointer defaultExtension, customData;
+        public WString defaultExtension;
+        public Pointer customData;
         public Hook hook;
         public Pointer templateName, reserved;
         public int reservedFlags, extendedFlags;

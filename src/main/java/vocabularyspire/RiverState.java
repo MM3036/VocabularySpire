@@ -1,6 +1,7 @@
 package vocabularyspire;
 
 import java.util.*;
+import java.util.function.Predicate;
 
 /** Separate, per-run relics; chapter identities survive part reordering and reimports. */
 public final class RiverState {
@@ -16,8 +17,15 @@ public final class RiverState {
         return r;
     }
     static Set<String> completed(Course course, MasteryProgress progress) {
+        return completed(course, progress::mastered);
+    }
+    static Set<String> completed(Course course, Predicate<String> mastered) {
         Set<String> ids = new HashSet<String>();
-        for (Chapter c : course.chapters) if (progress.masteredCount(c) == c.words.size()) ids.add(c.id);
+        for (Chapter chapter : course.chapters) {
+            int word = 0;
+            while (word < chapter.words.size() && mastered.test(chapter.wordKey(word))) word++;
+            if (word == chapter.words.size()) ids.add(chapter.id);
+        }
         return ids;
     }
     boolean update(Set<String> completed) {

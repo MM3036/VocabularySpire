@@ -5,7 +5,7 @@
     "VocabularySpire"
   ],
   "description": "探险手帐、暗夜配色与可拖动单词书签。内置八类考试词库，支持分批刷词、每 20 词一组导入，以及在本局学习结算总结错词。",
-  "version": "0.16.26",
+  "version": "0.16.28",
   "sts_version": "12-18-2022",
   "mts_version": "3.30.0",
   "dependencies": [

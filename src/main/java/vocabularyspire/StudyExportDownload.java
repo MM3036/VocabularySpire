@@ -6,7 +6,7 @@ import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 
-/** Short-lived loopback-only download of one immutable CSV; no Android or JDK HTTP-server dependency. */
+/** Short-lived loopback-only download of one immutable export. */
 final class StudyExportDownload implements Closeable {
     static final long MAX_LIFETIME_MILLIS = 5 * 60 * 1000L;
     private static final int MAX_HEADERS_BYTES = 16384;
@@ -23,9 +23,10 @@ final class StudyExportDownload implements Closeable {
     }
     /** Package-local short lifetime permits deterministic expiry tests without waiting five minutes. */
     static StudyExportDownload start(StudyExport.Snapshot snapshot, String filename, long lifetimeMillis) throws IOException {
-        if (snapshot == null || snapshot.byteCount() <= 3) throw new IOException("没有完整CSV快照");
-        if (filename == null || filename.length() > 128 || !filename.matches("[A-Za-z0-9][A-Za-z0-9._-]*\\.csv"))
-            throw new IOException("无效CSV下载文件名");
+        if (snapshot == null || snapshot.byteCount() <= 3) throw new IOException("没有完整导出文件");
+        if (filename == null || filename.length() > 128 || !filename.matches("[A-Za-z0-9][A-Za-z0-9._-]*\\.(csv|tsv|zip)")
+                || !filename.endsWith("." + snapshot.extension()))
+            throw new IOException("无效下载文件名");
         if (lifetimeMillis < 1 || lifetimeMillis > MAX_LIFETIME_MILLIS) throw new IOException("无效下载有效期");
         return new StudyExportDownload(snapshot, filename, lifetimeMillis);
     }
@@ -139,7 +140,13 @@ final class StudyExportDownload implements Closeable {
         }
         String extra = "Accept-Ranges: bytes\r\nContent-Disposition: attachment; filename=\"" + filename + "\"\r\n";
         if (range != null) extra += "Content-Range: bytes " + first + "-" + last + "/" + length + "\r\n";
-        header(output, range == null ? 200 : 206, range == null ? "OK" : "Partial Content", "text/csv; charset=UTF-8", last - first + 1, extra);
+        String type;
+        switch (snapshot.extension()) {
+            case "zip": type = "application/zip"; break;
+            case "tsv": type = "text/tab-separated-values; charset=UTF-8"; break;
+            default: type = "text/csv; charset=UTF-8";
+        }
+        header(output, range == null ? 200 : 206, range == null ? "OK" : "Partial Content", type, last - first + 1, extra);
         if (!head) snapshot.writeTo(output, first, last - first + 1);
         output.flush();
     }

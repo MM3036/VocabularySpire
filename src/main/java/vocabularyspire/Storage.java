@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Properties;
 import java.util.Set;
@@ -160,6 +161,45 @@ public final class Storage {
          Files.deleteIfExists(var2.toPath());
       } else {
          atomic(var2, var1.getBytes(StandardCharsets.US_ASCII));
+      }
+   }
+
+   Set<String> loadRunSelection(Course catalog) throws IOException {
+      Properties history = new Properties();
+      File file = this.runSelectionFile();
+      if (file.exists()) {
+         try (InputStream input = new FileInputStream(file)) {
+            history.load(input);
+         } catch (IllegalArgumentException e) {
+            throw new IOException("上一局选词历史无法读取", e);
+         }
+      }
+      Set<String> selected = new LinkedHashSet<>();
+      for (Chapter chapter : catalog.chapters) {
+         if (!"false".equals(history.getProperty(chapter.id))) {
+            selected.add(chapter.id);
+         }
+      }
+      return selected;
+   }
+
+   void saveRunSelection(Course catalog, Set<String> selected) throws IOException {
+      Properties history = new Properties();
+      for (Chapter chapter : catalog.chapters) {
+         history.setProperty(chapter.id, Boolean.toString(selected.contains(chapter.id)));
+      }
+      ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+      history.store(bytes, "VocabularySpire last confirmed tower chapters");
+      atomic(this.runSelectionFile(), bytes.toByteArray());
+   }
+
+   private File runSelectionFile() {
+      return new File(this.directory, "last-run-selection.properties");
+   }
+
+   void pruneRunSelection(Course catalog) throws IOException {
+      if (this.runSelectionFile().isFile()) {
+         this.saveRunSelection(catalog, this.loadRunSelection(catalog));
       }
    }
 

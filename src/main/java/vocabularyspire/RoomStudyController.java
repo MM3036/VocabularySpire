@@ -91,7 +91,7 @@ final class RoomStudyController {
             }
 
             if (this.ui.progress().reviewMode()
-               && this.ui.progress().remaining(this.ui.course()) == 0
+               && this.ui.studyRemaining() == 0
                && (this.review() == null || !this.key().equals(this.review().roomKey))) {
                this.activeHere = false;
                return;
@@ -184,7 +184,9 @@ final class RoomStudyController {
       if (!this.ui.learningEnded() && this.error == null && this.ownsFlow() && "CHOICE".equals(this.review().stage)) {
          try {
             JourneyRunSave.State var2 = this.run.copy();
-            int var3 = this.ui.progress().remaining(this.ui.course());
+            this.activeCourse = this.ui.course();
+            this.activeSession = this.ui.studySession(this.activeCourse, this.random);
+            int var3 = this.ui.progress().reviewMode() ? this.activeSession.remaining() : 0;
             if (this.ui.progress().reviewMode() && var3 == 0) {
                var2.roomReview.stage = "DONE";
                this.commit(var2);
@@ -203,8 +205,6 @@ final class RoomStudyController {
                var2.roomReview.limitTo(var3);
             }
 
-            this.activeCourse = this.ui.course();
-            this.activeSession = new MasterySession(this.activeCourse, this.ui.progress(), this.random);
             this.skipLastRestoredGrade = false;
             this.questionFromMasterySession = false;
             var2.roomReview.current = this.nextQuestion();
@@ -219,7 +219,7 @@ final class RoomStudyController {
    private ExamSession.Question nextQuestion() {
       if (this.activeSession == null || this.activeCourse != this.ui.course()) {
          this.activeCourse = this.ui.course();
-         this.activeSession = new MasterySession(this.activeCourse, this.ui.progress(), this.random);
+         this.activeSession = this.ui.studySession(this.activeCourse, this.random);
          this.completed.clear();
          this.skipLastRestoredGrade = true;
          this.questionFromMasterySession = false;
@@ -237,7 +237,7 @@ final class RoomStudyController {
                && var2 != null
                && !var2.grades.isEmpty()
                && var1.key.equals(var2.grades.get(var2.grades.size() - 1).key)
-               && this.ui.progress().completedCount(var1.chapter) + 1 < var1.chapter.words.size()) {
+               && this.activeSession.completedCount(var1.chapterIndex) + 1 < var1.chapter.words.size()) {
                this.activeSession.answerSaved();
                var1 = this.activeSession.select();
             }
@@ -307,7 +307,7 @@ final class RoomStudyController {
 
          if (var1 || var4 == null || this.activeSession == null) {
             this.activeCourse = this.ui.course();
-            this.activeSession = new MasterySession(this.activeCourse, this.ui.progress(), this.random);
+            this.activeSession = this.ui.studySession(this.activeCourse, this.random);
             this.skipLastRestoredGrade = !var2.grades.isEmpty();
             this.questionFromMasterySession = false;
          } else if (this.questionFromMasterySession) {
@@ -316,7 +316,7 @@ final class RoomStudyController {
 
          JourneyRunSave.State var13 = this.run.copy();
          var2 = var13.roomReview;
-         if (this.ui.progress().reviewMode() && this.ui.progress().remaining(this.ui.course()) == 0) {
+         if (this.ui.progress().reviewMode() && this.activeSession.finished()) {
             var2.limitTo(var2.answered());
          }
 
