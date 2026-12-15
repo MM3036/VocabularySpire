@@ -8,13 +8,13 @@ import java.util.Random;
 import java.util.function.Predicate;
 
 public final class MasterySession {
-   public final Course course;
+   public Course course;
    public final MasteryProgress progress;
    private final Random random;
    private final boolean normalOnly;
    private final Predicate<String> runCompleted;
    private final ArrayDeque<Integer> bag = new ArrayDeque<>();
-   private final int[] completedCounts;
+   private int[] completedCounts;
    private int chapterIndex;
    private boolean verifyingCompletedChapters;
    private int lastWord = -1;
@@ -73,8 +73,7 @@ public final class MasterySession {
    private void advance() {
       while (this.chapterIndex < this.course.chapters.size()) {
          Chapter var1 = this.course.chapters.get(this.chapterIndex);
-         if (this.completedCount(this.chapterIndex) >= var1.words.size()
-            || this.runCompleted != null && !this.verifyingCompletedChapters && this.progress.completedCount(var1) == var1.words.size()) {
+         if (this.completedCount(this.chapterIndex) >= var1.words.size()) {
             this.chapterIndex++;
             this.bag.clear();
             this.lastWord = -1;
@@ -144,6 +143,21 @@ public final class MasterySession {
          this.active = null;
          this.advance();
       }
+   }
+
+   /** Appends newly imported run chapters while retaining an in-progress question and word order. */
+   boolean extendCourse(Course updated) {
+      if (updated == null || updated.chapters.size() <= this.course.chapters.size()) return false;
+      for (int i = 0; i < this.course.chapters.size(); i++) {
+         if (!this.course.chapters.get(i).id.equals(updated.chapters.get(i).id)) return false;
+      }
+      int[] expanded = new int[updated.chapters.size()];
+      java.util.Arrays.fill(expanded, -1);
+      System.arraycopy(this.completedCounts, 0, expanded, 0, this.completedCounts.length);
+      this.completedCounts = expanded;
+      this.course = updated;
+      this.advance();
+      return true;
    }
 
    public boolean finished() {

@@ -125,7 +125,8 @@ public final class Render024 {
             for(int j=0;j<index;j++) {
                 Object other=buttons.get(j);
                 float ox=(Float)field(other,"x"),oy=(Float)field(other,"y"),ow=(Float)field(other,"w"),oh=(Float)field(other,"h");
-                check(x+w<=ox+.5f || ox+ow<=x+.5f || y+h<=oy+.5f || oy+oh<=y+.5f,"controls never overlap");
+                check(x+w<=ox+.5f || ox+ow<=x+.5f || y+h<=oy+.5f || oy+oh<=y+.5f,
+                        "controls never overlap: "+field(control,"label")+" ["+x+","+y+","+w+","+h+"] / "+field(other,"label")+" ["+ox+","+oy+","+ow+","+oh+"]");
             }
             if((Boolean)field(control,"notebookRow")) {
                 notebookRows++;

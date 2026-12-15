@@ -26,9 +26,10 @@ public abstract class AbstractRelic {
     public enum LandingSound { CLINK }
     public final String relicId;
     public String description;
+    public final java.util.ArrayList<com.megacrit.cardcrawl.helpers.PowerTip> tips = new java.util.ArrayList<>();
     public com.badlogic.gdx.graphics.Texture img, outlineImg, largeImg;
     public String imgUrl;
-    public AbstractRelic(String id, String image, RelicTier tier, LandingSound sound) { relicId = id; description = getUpdatedDescription(); }
+    public AbstractRelic(String id, String image, RelicTier tier, LandingSound sound) { relicId = id; description = getUpdatedDescription(); tips.add(new com.megacrit.cardcrawl.helpers.PowerTip(id, description)); }
     public abstract String getUpdatedDescription();
     public abstract AbstractRelic makeCopy();
 }

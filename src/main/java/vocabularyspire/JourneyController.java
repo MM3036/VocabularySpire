@@ -220,6 +220,26 @@ final class JourneyController {
       }
    }
 
+   boolean includeChapters(Set<String> chapters) {
+      if (chapters == null || chapters.isEmpty() || this.error != null || this.terminal()
+            || this.state().selectedChapters == null || this.state().endReason != null) return false;
+      try {
+         JourneyRunSave.State updated = this.run.copy();
+         boolean changed = updated.selectedChapters.addAll(chapters);
+         if (!changed) return true;
+         updated.scopeReady = true;
+         this.commit(updated);
+         this.ui.storage.saveRunSelection(this.ui.notebookCourse(), updated.selectedChapters);
+         this.checkedCourse = null;
+         this.checkedVersion = -1L;
+         this.courseChanged();
+         return this.error == null;
+      } catch (LinkageError | Exception error) {
+         this.fail(error);
+         return false;
+      }
+   }
+
    boolean prepareAct() {
       try {
          if (!this.terminal() && this.game.player() != null && !this.ui.selectingScope()) {
@@ -281,7 +301,7 @@ final class JourneyController {
    private void settleAct(JourneyRunSave.State var1) {
       ActReview var2 = var1.actReview;
       var2.resultPending = true;
-      var2.resultPressure = new EnemyPressure.Snapshot(this.ui.course(), var1.pressure, var2.act, 0, false);
+         var2.resultPressure = new EnemyPressure.Snapshot(this.ui.course(), var1.pressure, var2.act, 0, false, EnemyPressure.scoreGuideEquipped());
       NotebookState.of(var1).updateFailures(var2);
    }
 
@@ -569,9 +589,13 @@ final class JourneyController {
             var3 = Math.max(var3, 1);
          }
 
-         for (int var9 : LearningRelics.STAGES) {
-            if (var9 > var3 && ChapterMilestones.completed(this.ui.course(), key -> this.state().mastered(key, this.ui.progress()), var9)) {
-               var3 = Math.max(var3, var9);
+         int highestStage = LearningRelics.STAGES[LearningRelics.STAGES.length - 1];
+         if (var3 < highestStage) {
+            JourneyRunSave.State current = this.state();
+            int completedChapters = ChapterMilestones.completedCount(this.ui.course(),
+               key -> current.mastered(key, this.ui.progress()), highestStage);
+            for (int stage : LearningRelics.STAGES) {
+               if (stage <= completedChapters) var3 = Math.max(var3, stage);
             }
          }
 
@@ -666,16 +690,11 @@ final class JourneyController {
                boolean var5 = var2.streak < var4 && var3.streak >= var4;
                boolean var6 = var3.forgotten > var2.forgotten;
                if (!var5 && !var6) {
-                  this.checkedCourse = this.ui.course();
-                  this.checkedVersion = this.ui.progress().revision();
                   return true;
                } else {
                   this.syncPenalties(var1);
                   if (!this.terminal && var5) {
                      this.award();
-                  } else {
-                     this.checkedCourse = this.ui.course();
-                     this.checkedVersion = this.ui.progress().revision();
                   }
 
                   return !this.terminal && this.error == null;

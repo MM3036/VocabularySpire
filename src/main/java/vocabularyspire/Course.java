@@ -112,6 +112,11 @@ public final class Course {
       return "第" + (this.partAt[var1] + 1) + "部分 第" + (this.localAt[var1] + 1) + "章";
    }
 
+   boolean containsWord(String key) {
+      int separator = key == null ? -1 : key.indexOf('.');
+      Integer chapter = separator < 0 ? null : this.chapterIds.get(key.substring(0, separator));
+      return chapter != null && this.chapters.get(chapter).containsWord(key);
+   }
    public String positionForKey(String var1) {
       if (var1 != null && var1.length() >= 64) {
          Integer var2 = this.chapterIds.get(var1.substring(0, 64));

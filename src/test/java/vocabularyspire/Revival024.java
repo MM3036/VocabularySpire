@@ -24,7 +24,11 @@ public final class Revival024 {
             journey=new JourneyController(ui,run,game,new Random(6),true);journey.tick();
             check(journey.error()==null,"fixture initializes");fixtures.add(this);
         }
-        void intercept(){check(journey.interceptDeath(),"lethal hit intercepted");check(journey.error()==null,"intercept has no error");}
+        void intercept() throws Exception {
+            check(journey.interceptDeath(),"lethal hit intercepted");
+            check(journey.error()==null,"intercept has no error");
+            if (Regression022.field(ui,"mode")==Overlay.Mode.MESSAGE) Regression022.call(ui,"continueMessage",new Class<?>[0]);
+        }
         Path journal(){return storage.directory.toPath().resolve("journey-"+run.state().runId+".json.journal");}
     }
     static Object button(Overlay ui,String label)throws Exception {
@@ -167,8 +171,10 @@ public final class Revival024 {
                 Render024.render(ui,"opening-"+choice+suffix,Paths.get("build/previews"));
                 String pigLabel=(String)Regression022.field(button(ui,"回家吧"),"label");
                 String craneLabel=(String)Regression022.field(button(ui,"我是个鹤"),"label");
-                check(pigLabel.contains("［立即获得10点最大生命值，每场战斗获得五点再生］"),"pig reward remains precise on one line");
-                check(craneLabel.contains("［获得抢分卷］"),"crane reward remains on one line");
+                String pigHint=(String)Regression022.field(button(ui,"回家吧"),"subtitle024");
+                String craneHint=(String)Regression022.field(button(ui,"我是个鹤"),"subtitle024");
+                check(pigLabel.startsWith("回家吧") && pigHint.contains("猪线") && pigHint.contains("容错高，适合刷词") && pigHint.contains("+10最大生命"),"pig route explains its reward and forgiving word-study role");
+                check(craneLabel.startsWith("我是个鹤") && craneHint.contains("鹤线") && craneHint.contains("局内查词机会多") && craneHint.contains("抢分卷"),"crane route explains its in-run checks and reward");
                 click(ui,in,choice.equals("PIG")?"回家吧":"我是个鹤");
                 check(choice.equals(save.state().challengeChoice) && !route.ownsFlow(),"route input selects "+choice+suffix);
             }finally{ui.pronunciation.close();}

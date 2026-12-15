@@ -86,8 +86,8 @@ final class UiFlows022 {
             MasteryProgress p=ui.progress();p.answer(c.chapters.get(0).wordKey(2),false);storage.saveProgress(p);
             click(ui,input,"开始刷全部");click(ui,input,"边爬塔边刷词");
             Course catalog=(Course)Regression022.field(ui,"catalog");String next=storage.loadNextRunBook();
-            CoursePart tower=null;for(CoursePart part:catalog.parts)if(part.id.equals(next))tower=part;
-            check(tower!=null&&tower.totalWords==5,"tower batch omits already reviewed word");
+            CoursePart tower=null;for(CoursePart part:catalog.parts)if(part.name.startsWith("爬塔刷词 · "))tower=part;
+            check(tower!=null&&tower.totalWords==5&&next==null,"tower batch omits reviewed words and is added immediately without next-run preselection");
             for(Chapter ch:tower.chapters)for(Word w:ch.words)check(!w.english.equals("word_2"),"tower order skips noncontiguous reviewed index");
             p.answer(tower.chapters.get(0).wordKey(3),true);storage.saveProgress(p);
             Regression022.call(ui,"chooseScreeningSource",new Class<?>[]{int.class},-1);

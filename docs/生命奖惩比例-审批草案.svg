@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="760" viewBox="0 0 1200 760">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fbf8ee"/>
+      <stop offset="1" stop-color="#eee8d8"/>
+    </linearGradient>
+    <filter id="shadow" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#182820" flood-opacity=".14"/>
+    </filter>
+    <style>
+      text { font-family: "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; }
+      .small { font-size: 15px; fill: #718078; }
+      .body { font-size: 18px; fill: #304238; }
+      .label { font-size: 16px; fill: #738077; }
+      .value { font-size: 22px; font-weight: 700; fill: #294b3b; }
+    </style>
+  </defs>
+  <rect width="1200" height="760" fill="#d8d4c8"/>
+  <rect x="34" y="28" width="1132" height="704" rx="25" fill="url(#paper)" stroke="#b8b09c" stroke-width="2" filter="url(#shadow)"/>
+  <rect x="34" y="28" width="248" height="704" rx="25" fill="#294438"/>
+  <rect x="258" y="28" width="24" height="704" fill="#294438"/>
+  <text x="70" y="86" font-size="17" fill="#d8c995" letter-spacing="2">VOCABULARY SPIRE</text>
+  <text x="70" y="132" font-size="28" font-weight="700" fill="#fbf8ee">学习设置</text>
+  <line x1="70" y1="151" x2="242" y2="151" stroke="#73877b"/>
+  <text x="70" y="211" font-size="19" fill="#fbf8ee">学习内容</text>
+  <rect x="54" y="235" width="208" height="50" rx="11" fill="#4a6658"/>
+  <text x="70" y="267" font-size="19" font-weight="700" fill="#fffdf5">难度设置</text>
+  <text x="70" y="322" font-size="19" fill="#fbf8ee">导入与导出</text>
+  <text x="70" y="672" font-size="15" fill="#d8c995">随日间 / 暗夜主题切换</text>
+
+  <text x="322" y="91" font-size="30" font-weight="700" fill="#294438">生命奖惩比例</text>
+  <text x="322" y="123" class="small">把答对奖励、答错代价和实际结果放在同一屏看清楚</text>
+
+  <rect x="318" y="151" width="392" height="250" rx="18" fill="#fffdf7" stroke="#d8d1bf"/>
+  <rect x="318" y="151" width="392" height="48" rx="18" fill="#e8efe6"/>
+  <path d="M318 181h392v18H318z" fill="#e8efe6"/>
+  <text x="344" y="183" font-size="20" font-weight="700" fill="#294438">答对奖励</text>
+  <text x="344" y="230" class="body">首次达标且本局错误不超过</text>
+  <rect x="610" y="208" width="65" height="38" rx="8" fill="#f7f4ea" stroke="#b9c5b8"/>
+  <text x="636" y="234" text-anchor="middle" class="value">1</text>
+  <text x="344" y="282" class="body">每</text>
+  <rect x="372" y="257" width="65" height="40" rx="8" fill="#f7f4ea" stroke="#b9c5b8"/>
+  <text x="404" y="284" text-anchor="middle" class="value">1</text>
+  <text x="446" y="282" class="body">个达标词，最大生命</text>
+  <rect x="628" y="257" width="58" height="40" rx="8" fill="#f7f4ea" stroke="#b9c5b8"/>
+  <text x="657" y="284" text-anchor="middle" class="value">+1</text>
+  <text x="344" y="344" class="small">增加最大生命上限，不会立即回复当前生命</text>
+  <text x="344" y="374" class="small">急速模式按本局答对一次计为达标</text>
+
+  <rect x="732" y="151" width="392" height="260" rx="18" fill="#fffdf7" stroke="#d8d1bf"/>
+  <rect x="732" y="151" width="392" height="48" rx="18" fill="#f2e8d9"/>
+  <path d="M732 181h392v18H732z" fill="#f2e8d9"/>
+  <text x="758" y="183" font-size="20" font-weight="700" fill="#6a4931">答错代价</text>
+  <text x="758" y="229" class="label">错误统计</text>
+  <rect x="850" y="204" width="112" height="38" rx="9" fill="#9a633c"/>
+  <text x="906" y="229" text-anchor="middle" font-size="15" fill="#fffdf7">累计错误</text>
+  <rect x="969" y="204" width="125" height="38" rx="9" fill="#eee9de" stroke="#ddd5c5"/>
+  <text x="1032" y="229" text-anchor="middle" font-size="15" fill="#6b736d">连续错误</text>
+  <text x="758" y="279" class="label">扣除方式</text>
+  <rect x="850" y="253" width="128" height="38" rx="9" fill="#9a633c"/>
+  <text x="914" y="278" text-anchor="middle" font-size="15" fill="#fffdf7">逐次递增</text>
+  <rect x="985" y="253" width="109" height="38" rx="9" fill="#eee9de" stroke="#ddd5c5"/>
+  <text x="1039" y="278" text-anchor="middle" font-size="15" fill="#6b736d">按组固定</text>
+  <text x="758" y="331" class="label">开始扣除：第</text>
+  <rect x="866" y="306" width="62" height="40" rx="8" fill="#f7f4ea" stroke="#d3c4b4"/>
+  <text x="897" y="334" text-anchor="middle" class="value">4</text>
+  <text x="936" y="331" class="label">次答错时</text>
+  <text x="758" y="374" class="label">每次答错，额外增加</text>
+  <rect x="908" y="349" width="58" height="40" rx="8" fill="#f7f4ea" stroke="#d3c4b4"/>
+  <text x="937" y="377" text-anchor="middle" class="value">1</text>
+  <text x="974" y="374" class="label">点最大生命</text>
+  <text x="758" y="400" class="small">更改后自动保存；只影响最大生命上限</text>
+
+  <rect x="318" y="423" width="806" height="236" rx="18" fill="#fffdf7" stroke="#d8d1bf"/>
+  <text x="344" y="464" font-size="20" font-weight="700" fill="#294438">按当前设置预览：同一个词累计答错</text>
+  <text x="344" y="492" class="small">每格展示本次错误会扣多少最大生命</text>
+  <g transform="translate(344 518)">
+    <rect width="84" height="72" rx="12" fill="#eff1eb"/><text x="42" y="27" text-anchor="middle" class="label">第 1 次</text><text x="42" y="57" text-anchor="middle" class="value">0</text>
+    <rect x="94" width="84" height="72" rx="12" fill="#eff1eb"/><text x="136" y="27" text-anchor="middle" class="label">第 2 次</text><text x="136" y="57" text-anchor="middle" class="value">0</text>
+    <rect x="188" width="84" height="72" rx="12" fill="#eff1eb"/><text x="230" y="27" text-anchor="middle" class="label">第 3 次</text><text x="230" y="57" text-anchor="middle" class="value">0</text>
+    <rect x="282" width="84" height="72" rx="12" fill="#f3e4d9"/><text x="324" y="27" text-anchor="middle" class="label">第 4 次</text><text x="324" y="57" text-anchor="middle" font-size="22" font-weight="700" fill="#a14e38">−1</text>
+    <rect x="376" width="84" height="72" rx="12" fill="#f3e4d9"/><text x="418" y="27" text-anchor="middle" class="label">第 5 次</text><text x="418" y="57" text-anchor="middle" font-size="22" font-weight="700" fill="#a14e38">−2</text>
+    <rect x="470" width="84" height="72" rx="12" fill="#f3e4d9"/><text x="512" y="27" text-anchor="middle" class="label">第 6 次</text><text x="512" y="57" text-anchor="middle" font-size="22" font-weight="700" fill="#a14e38">−3</text>
+    <rect x="564" width="84" height="72" rx="12" fill="#f3e4d9"/><text x="606" y="27" text-anchor="middle" class="label">第 7 次</text><text x="606" y="57" text-anchor="middle" font-size="22" font-weight="700" fill="#a14e38">−4</text>
+    <rect x="658" width="84" height="72" rx="12" fill="#f3e4d9"/><text x="700" y="27" text-anchor="middle" class="label">第 8 次</text><text x="700" y="57" text-anchor="middle" font-size="22" font-weight="700" fill="#a14e38">−5</text>
+  </g>
+  <text x="344" y="631" class="small">更改选项时示例同步更新 · 随日间 / 暗夜模式切换颜色</text>
+
+  <rect x="865" y="678" width="225" height="40" rx="10" fill="#294438"/>
+  <text x="977" y="704" text-anchor="middle" font-size="16" font-weight="700" fill="#fffdf7">返回设置</text>
+  <text x="344" y="704" font-size="14" fill="#7a817a">审批草案 · 当前未应用 · 更改后自动保存</text>
+</svg>

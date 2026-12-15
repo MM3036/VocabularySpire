@@ -1,5 +1,6 @@
 package vocabularyspire;
 
+import com.megacrit.cardcrawl.cards.AbstractCard;
 import java.util.*;
 
 /** Independent relic slots, journal-first charges, and a mandatory pre-action battle gate. */
@@ -14,6 +15,8 @@ final class RiverRealmController {
     private Course checkedCourse;
     private String error, appliedBattle;
     private boolean realmOpen, battleHere, battleRequested;
+    private List<AbstractCard> realmCards = Collections.emptyList();
+    private boolean realmCardChosen;
     RiverRealmController(Overlay ui, JourneyRunSave run, RiverRealmGame game, Random random) {
         this.ui = ui; this.run = run; this.game = game; this.random = random; ui.riverRealm = this;
     }
@@ -26,7 +29,8 @@ final class RiverRealmController {
     boolean ownsFlow() { return error != null || realmOpen || battleHere && review() != null && review().active(); }
     void reset() {
         pending = null; boundPlayer = battleRoom = appliedRoom = null; appliedBattle = error = null;
-        generation = checkedVersion = -1; checkedCourse = null; realmOpen = battleHere = battleRequested = false; ui.closeRiverRealm();
+        generation = checkedVersion = -1; checkedCourse = null; realmOpen = battleHere = battleRequested = false;
+        realmCards = Collections.emptyList(); realmCardChosen = false; ui.closeRiverRealm();
     }
     private void commit(JourneyRunSave.State next) throws Exception { pending = next; run.commit(next); pending = null; }
     void tick() {
@@ -108,8 +112,22 @@ final class RiverRealmController {
         if (ui.learningEnded()) return false;
         try {
             if (game.player() == null || !game.finalCampfire() || !ui.canEnterRealm()) return false;
-            realmOpen = true; awardRealm(); ui.openRealm(); return true;
+            realmOpen = true; realmCardChosen = false;
+            realmCards = new ArrayList<AbstractCard>(game.realmCards());
+            awardRealm(); ui.openRealm(); return true;
         } catch (Exception | LinkageError e) { realmOpen = true; fail(e); return true; }
+    }
+
+    List<AbstractCard> realmCards() { return realmCards; }
+    boolean realmCardChosen() { return realmCardChosen; }
+    void chooseRealmCard(int index) {
+        if (error != null || !realmOpen || realmCardChosen || index < 0 || index >= realmCards.size()) return;
+        try {
+            game.addRealmCard(realmCards.get(index));
+            realmCardChosen = true;
+            realmCards = Collections.emptyList();
+            ui.openRealm();
+        } catch (Exception | LinkageError e) { fail(e); }
     }
     private void awardRealm() throws Exception {
         if (!river().realm && completedGroups() >= 16 && river().owned && game.hasRelic(RiverRelic.ID)) {
@@ -117,7 +135,7 @@ final class RiverRealmController {
         }
         inventory();
     }
-    void leaveRealm() { if (error == null) { realmOpen = false; ui.closeRiverRealm(); } }
+    void leaveRealm() { if (error == null) { realmOpen = false; realmCards = Collections.emptyList(); realmCardChosen = false; ui.closeRiverRealm(); } }
     void retry() {
         try {
             if (pending != null) { JourneyRunSave.State next = pending; pending = null; commit(next); }

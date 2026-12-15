@@ -220,9 +220,10 @@ public final class JourneyRunSave implements CustomSavable<JourneyRunSave.State>
       }
 
       void streak(String key, int streak) {
-         if (this.streak(key) != streak) {
-            if (streak == 0) this.runStreaks.remove(key);
-            else this.runStreaks.put(key, streak);
+         if (this.streak(key) != streak || !this.runStreaks.containsKey(key)) {
+            // Keep an explicit zero: it means this run has touched the word and
+            // must override any mastery inherited from earlier runs.
+            this.runStreaks.put(key, streak);
             this.runMasteryRevision++;
          }
       }
@@ -234,6 +235,7 @@ public final class JourneyRunSave implements CustomSavable<JourneyRunSave.State>
 
       boolean completed(String key, MasteryProgress learning) {
          if (!this.isolatedStudy) return learning.completed(key);
+         if (!this.runStreaks.containsKey(key)) return false;
          return learning.reviewMode() ? this.rapidChecks.containsKey(key) : this.mastered(key, learning);
       }
 

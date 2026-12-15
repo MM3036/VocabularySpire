@@ -26,11 +26,20 @@ public final class Storage {
    public boolean guideSeen;
    public boolean reviewMode;
    public boolean reviewGuideSeen;
+   public boolean playGuideFloatVisible;
    public boolean nightTheme;
+   public boolean firstCET4NoticeSeen;
+   public boolean firstActNoticeSeen;
+   public boolean firstPressureNoticeSeen;
+   public boolean firstRevivalNoticeSeen;
+   public String updateNoticeVersion = "";
+   public String englishTestFont = "ROBOTO";
    public int cursor = 0;
    static final int HUD_POSITION_MAX = 10000;
    int hudX = -1;
    int hudY = -1;
+   int playGuideX = -1;
+   int playGuideY = -1;
    public int roomBaseQuestions = 10;
    public int examInitialFailurePercent = 90;
    public String warning = "";
@@ -59,6 +68,13 @@ public final class Storage {
          this.guideSeen = Boolean.parseBoolean(this.config.getProperty("guideSeen", "false"));
          this.reviewMode = Boolean.parseBoolean(this.config.getProperty("reviewMode", "false"));
          this.reviewGuideSeen = Boolean.parseBoolean(this.config.getProperty("reviewGuideSeen", "false"));
+         this.playGuideFloatVisible = Boolean.parseBoolean(this.config.getProperty("playGuideFloatVisible", "false"));
+         this.firstCET4NoticeSeen = Boolean.parseBoolean(this.config.getProperty("firstCET4NoticeSeen", "false"));
+         this.firstActNoticeSeen = Boolean.parseBoolean(this.config.getProperty("firstActNoticeSeen", "false"));
+         this.firstPressureNoticeSeen = Boolean.parseBoolean(this.config.getProperty("firstPressureNoticeSeen", "false"));
+         this.firstRevivalNoticeSeen = Boolean.parseBoolean(this.config.getProperty("firstRevivalNoticeSeen", "false"));
+         this.updateNoticeVersion = this.config.getProperty("updateNoticeVersion", "");
+         this.englishTestFont = fontSetting(this.config.getProperty("englishTestFont", "ROBOTO"));
 
          try {
             this.cursor = Integer.parseInt(this.config.getProperty("cursor", "0"));
@@ -67,6 +83,8 @@ public final class Storage {
 
          this.hudX = this.setting("wordHudX", -1, -1, 10000);
          this.hudY = this.setting("wordHudY", -1, -1, 10000);
+         this.playGuideX = this.setting("playGuideX", -1, -1, 10000);
+         this.playGuideY = this.setting("playGuideY", -1, -1, 10000);
          this.roomBaseQuestions = this.setting("roomBaseQuestions", 10, 1, 100);
          this.examInitialFailurePercent = this.setting("examInitialFailurePercent", 90, 0, 100);
          this.healthRules.rewardEvery = this.setting("rewardEvery", 1, 1, 1000);
@@ -85,6 +103,10 @@ public final class Storage {
       } catch (NumberFormatException var5) {
          return var2;
       }
+   }
+
+   private static String fontSetting(String value) {
+      return "LATO".equals(value) || "LORA".equals(value) || "ROBOTO".equals(value) ? value : "ROBOTO";
    }
 
    public List<Word> loadWords() throws IOException {
@@ -420,10 +442,19 @@ public final class Storage {
       this.config.setProperty("cursor", Integer.toString(this.cursor));
       this.config.setProperty("wordHudX", Integer.toString(this.hudX));
       this.config.setProperty("wordHudY", Integer.toString(this.hudY));
+      this.config.setProperty("playGuideX", Integer.toString(this.playGuideX));
+      this.config.setProperty("playGuideY", Integer.toString(this.playGuideY));
       this.config.setProperty("nightTheme", Boolean.toString(this.nightTheme));
+      this.config.setProperty("englishTestFont", fontSetting(this.englishTestFont));
       this.config.setProperty("guideSeen", Boolean.toString(this.guideSeen));
       this.config.setProperty("reviewMode", Boolean.toString(this.reviewMode));
       this.config.setProperty("reviewGuideSeen", Boolean.toString(this.reviewGuideSeen));
+      this.config.setProperty("playGuideFloatVisible", Boolean.toString(this.playGuideFloatVisible));
+      this.config.setProperty("firstCET4NoticeSeen", Boolean.toString(this.firstCET4NoticeSeen));
+      this.config.setProperty("firstActNoticeSeen", Boolean.toString(this.firstActNoticeSeen));
+      this.config.setProperty("firstPressureNoticeSeen", Boolean.toString(this.firstPressureNoticeSeen));
+      this.config.setProperty("firstRevivalNoticeSeen", Boolean.toString(this.firstRevivalNoticeSeen));
+      this.config.setProperty("updateNoticeVersion", this.updateNoticeVersion);
       this.config.setProperty("rewardEvery", Integer.toString(this.healthRules.rewardEvery));
       this.config.setProperty("rewardHp", Integer.toString(this.healthRules.rewardHp));
       this.config.setProperty("rewardMaxErrors", Integer.toString(this.healthRules.rewardMaxErrors));

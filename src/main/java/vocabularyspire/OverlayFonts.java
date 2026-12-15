@@ -11,114 +11,152 @@ import java.lang.reflect.Method;
 import java.util.HashMap;
 import java.util.Map;
 
+/** Creates crisp overlay fonts while keeping all Chinese UI on the game's original font. */
 final class OverlayFonts {
    private final BitmapFont fallback;
-   private final Map<Integer, BitmapFont> fonts = new HashMap<>();
-   private Object generator;
-   private Class<?> parameters;
-   private Method generateFont;
-   private boolean unavailable;
-   private float viewportScale = -1.0F;
+   private final Map<String, Face> faces = new HashMap<String, Face>();
 
-   OverlayFonts(BitmapFont var1) {
-      this.fallback = var1;
+   OverlayFonts(BitmapFont fallback) {
+      this.fallback = fallback;
    }
 
-   BitmapFont at(float var1, float var2) {
-      if (!this.unavailable && this.hasFreeTypeSource()) {
-         try {
-            boolean var3 = Float.compare(this.viewportScale, var2) != 0;
-            int var4 = var1 <= 22.0F ? 22 : (var1 <= 30.0F ? 30 : (var1 <= 42.0F ? 42 : 64));
-            BitmapFont var5 = var3 ? null : this.fonts.get(var4);
-            if (var5 == null) {
-               if (this.generator == null) {
-                  this.initGenerator();
-               }
+   static String label(String face) {
+      if ("LATO".equals(face)) return "Lato · 均衡无衬线";
+      if ("LORA".equals(face)) return "Lora · 试卷衬线";
+      return "Roboto · 清晰无衬线";
+   }
 
-               Object var6 = this.parameters.getDeclaredConstructor().newInstance();
-               int var7 = Math.max(8, Math.min(256, Math.round(var4 * var2 * 1.45F)));
-               this.parameters.getField("size").setInt(var6, var7);
-               this.parameters.getField("characters").set(var6, "");
-               this.parameters.getField("incremental").setBoolean(var6, true);
-               this.parameters.getField("mono").setBoolean(var6, false);
-               this.parameters.getField("gamma").setFloat(var6, 1.0F);
-               this.parameters.getField("renderCount").setInt(var6, 1);
-               this.parameters.getField("borderWidth").setFloat(var6, 0.0F);
-               this.parameters.getField("shadowOffsetX").setInt(var6, 0);
-               this.parameters.getField("shadowOffsetY").setInt(var6, 0);
-               this.parameters.getField("minFilter").set(var6, TextureFilter.Linear);
-               this.parameters.getField("magFilter").set(var6, TextureFilter.Linear);
-               var5 = (BitmapFont)this.generateFont.invoke(this.generator, var6);
-               var5.setUseIntegerPositions(false);
-               var5.getData().markupEnabled = this.fallback.getData().markupEnabled;
-               var5.getData().breakChars = this.fallback.getData().breakChars;
-               if (var3) {
-                  for (BitmapFont var8 : this.fonts.values()) {
-                     var8.dispose();
-                     if (var8.getData() instanceof Disposable) {
-                        ((Disposable)var8.getData()).dispose();
-                     }
-                  }
+   static String next(String face) {
+      if ("ROBOTO".equals(face)) return "LATO";
+      if ("LATO".equals(face)) return "LORA";
+      return "ROBOTO";
+   }
 
-                  this.fonts.clear();
-                  this.viewportScale = var2;
-               }
+   BitmapFont at(float requestedSize, float scale, String faceName) {
+      String selected = "SYSTEM".equals(faceName) ? "SYSTEM" : (validFace(faceName) ? faceName : "ROBOTO");
+      if (validFace(selected) && Gdx.files == null) return this.fallback;
+      Face face = this.faces.get(selected);
+      if (face == null) {
+         face = new Face();
+         this.faces.put(selected, face);
+      }
+      if (Float.compare(face.viewportScale, scale) != 0) {
+         face.clearFonts();
+         face.viewportScale = scale;
+      }
+      if (face.unavailable || ("SYSTEM".equals(selected) && !this.hasFreeTypeSource())) return this.fallback;
 
-               this.fonts.put(var4, var5);
-               VocabularySpire.log("overlay font ready: cap=" + var4 + ", raster=" + var7);
-            }
-
-            return var5;
-         } catch (LinkageError | Exception var10) {
-            this.unavailable = true;
-            VocabularySpire.log("overlay font fallback", var10);
-            return this.fallback;
+      try {
+         int cap = requestedSize <= 22.0F ? 22 : (requestedSize <= 30.0F ? 30 : (requestedSize <= 42.0F ? 42 : 64));
+         BitmapFont font = face.fonts.get(cap);
+         if (font == null) {
+            if (face.generator == null) this.initGenerator(face, selected);
+            Object values = face.parameters.getDeclaredConstructor().newInstance();
+            int raster = Math.max(8, Math.min(256, Math.round(cap * scale * 1.45F)));
+            face.parameters.getField("size").setInt(values, raster);
+            face.parameters.getField("characters").set(values, "");
+            face.parameters.getField("incremental").setBoolean(values, true);
+            face.parameters.getField("mono").setBoolean(values, false);
+            face.parameters.getField("gamma").setFloat(values, 1.0F);
+            face.parameters.getField("renderCount").setInt(values, 1);
+            face.parameters.getField("borderWidth").setFloat(values, 0.0F);
+            face.parameters.getField("shadowOffsetX").setInt(values, 0);
+            face.parameters.getField("shadowOffsetY").setInt(values, 0);
+            face.parameters.getField("minFilter").set(values, TextureFilter.Linear);
+            face.parameters.getField("magFilter").set(values, TextureFilter.Linear);
+            font = (BitmapFont)face.generateFont.invoke(face.generator, values);
+            font.setUseIntegerPositions(false);
+            font.getData().markupEnabled = this.fallback.getData().markupEnabled;
+            font.getData().breakChars = this.fallback.getData().breakChars;
+            face.fonts.put(cap, font);
+            VocabularySpire.log("overlay font ready: face=" + selected + ", cap=" + cap + ", raster=" + raster);
          }
-      } else {
+         return font;
+      } catch (LinkageError | Exception error) {
+         face.unavailable = true;
+         face.clearFonts();
+         face.disposeGenerator();
+         face.generator = null;
+         VocabularySpire.log("overlay font fallback: face=" + selected, error);
          return this.fallback;
       }
    }
 
-   boolean generated(BitmapFont var1) {
-      return this.fonts.containsValue(var1);
+   boolean generated(BitmapFont font) {
+      for (Face face : this.faces.values()) if (face.fonts.containsValue(font)) return true;
+      return false;
+   }
+
+   private static boolean validFace(String face) {
+      return "ROBOTO".equals(face) || "LATO".equals(face) || "LORA".equals(face);
    }
 
    private boolean hasFreeTypeSource() {
-      String var1 = this.fallback.getData().getClass().getName();
-      if (var1.equals("com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator$FreeTypeBitmapFontData")) {
-         return true;
-      } else {
-         FileHandle var2 = this.fallback.getData().getFontFile();
-         return var2 != null && ("ttf".equalsIgnoreCase(var2.extension()) || "otf".equalsIgnoreCase(var2.extension()));
-      }
+      String name = this.fallback.getData().getClass().getName();
+      if (name.equals("com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator$FreeTypeBitmapFontData")) return true;
+      FileHandle file = this.fallback.getData().getFontFile();
+      return file != null && ("ttf".equalsIgnoreCase(file.extension()) || "otf".equalsIgnoreCase(file.extension()));
    }
 
-   private void initGenerator() throws Exception {
-      Class var1 = Class.forName("com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator");
-      this.parameters = Class.forName(var1.getName() + "$FreeTypeFontParameter");
-      this.generateFont = var1.getMethod("generateFont", this.parameters);
-      BitmapFontData var2 = this.fallback.getData();
-      FileHandle var3 = var2.getFontFile();
-      if (var3 == null || !"ttf".equalsIgnoreCase(var3.extension()) && !"otf".equalsIgnoreCase(var3.extension())) {
-         Class var4 = Class.forName(var1.getName() + "$FreeTypeBitmapFontData");
-         if (var4.isInstance(var2)) {
-            Field var5 = var4.getDeclaredField("generator");
-            var5.setAccessible(true);
-            Object var6 = var5.get(var2);
-            if (var1.isInstance(var6)) {
-               this.generator = var6;
-               return;
-            }
-         }
+   private void initGenerator(Face face, String selected) throws Exception {
+      Class<?> generatorClass = Class.forName("com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator");
+      face.parameters = Class.forName(generatorClass.getName() + "$FreeTypeFontParameter");
+      face.generateFont = generatorClass.getMethod("generateFont", face.parameters);
+      if (validFace(selected)) {
+         String file = "ROBOTO".equals(selected) ? "Roboto.ttf" : ("LATO".equals(selected) ? "Lato-Regular.ttf" : "Lora.ttf");
+         FileHandle path = Gdx.files.internal("vocabularyspire/fonts/" + file);
+         if (!path.exists()) throw new IllegalStateException("Bundled font unavailable: " + file);
+         face.generator = generatorClass.getConstructor(FileHandle.class).newInstance(path);
+         face.ownsGenerator = true;
+         return;
+      }
 
-         FileHandle var7 = Gdx.files.internal("font/zhs/NotoSansMonoCJKsc-Regular.otf");
-         if (!var7.exists()) {
-            throw new IllegalStateException("Game font source unavailable");
-         } else {
-            this.generator = var1.getConstructor(FileHandle.class).newInstance(var7);
+      BitmapFontData data = this.fallback.getData();
+      FileHandle path = data.getFontFile();
+      if (path != null && ("ttf".equalsIgnoreCase(path.extension()) || "otf".equalsIgnoreCase(path.extension()))) {
+         face.generator = generatorClass.getConstructor(FileHandle.class).newInstance(path);
+         face.ownsGenerator = true;
+         return;
+      }
+
+      Class<?> fontDataClass = Class.forName(generatorClass.getName() + "$FreeTypeBitmapFontData");
+      if (fontDataClass.isInstance(data)) {
+         Field generatorField = fontDataClass.getDeclaredField("generator");
+         generatorField.setAccessible(true);
+         Object existing = generatorField.get(data);
+         if (generatorClass.isInstance(existing)) {
+            face.generator = existing;
+            face.ownsGenerator = false;
+            return;
          }
-      } else {
-         this.generator = var1.getConstructor(FileHandle.class).newInstance(var3);
+      }
+
+      FileHandle source = Gdx.files.internal("font/zhs/NotoSansMonoCJKsc-Regular.otf");
+      if (!source.exists()) throw new IllegalStateException("Game font source unavailable");
+      face.generator = generatorClass.getConstructor(FileHandle.class).newInstance(source);
+      face.ownsGenerator = true;
+   }
+
+   private static final class Face {
+      final Map<Integer, BitmapFont> fonts = new HashMap<Integer, BitmapFont>();
+      Object generator;
+      Class<?> parameters;
+      Method generateFont;
+      boolean ownsGenerator;
+      boolean unavailable;
+      float viewportScale = -1.0F;
+
+      void clearFonts() {
+         for (BitmapFont font : this.fonts.values()) {
+            font.dispose();
+            if (font.getData() instanceof Disposable) ((Disposable)font.getData()).dispose();
+         }
+         this.fonts.clear();
+      }
+
+      void disposeGenerator() {
+         if (this.ownsGenerator && this.generator instanceof Disposable) ((Disposable)this.generator).dispose();
+         this.ownsGenerator = false;
       }
    }
 }

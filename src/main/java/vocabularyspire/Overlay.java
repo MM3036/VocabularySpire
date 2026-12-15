@@ -1,6 +1,9 @@
 package vocabularyspire;
 
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.InputAdapter;
+import com.badlogic.gdx.InputMultiplexer;
+import com.badlogic.gdx.InputProcessor;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
@@ -76,6 +79,15 @@ public final class Overlay {
    private static final float HUD_H = 64.0F;
    private static final float HUD_MARGIN_X = 14.0F;
    private static final float HUD_MARGIN_Y = 16.0F;
+   private static final float RULES_CONTENT_SHIFT = 90.0F;
+   private static final float RULES_TITLE_Y = 442.0F;
+   private static final float RULES_FRAME_WIDTH = 1280.0F;
+   private static final float RULES_FRAME_HEIGHT = 910.0F;
+   private static final float PARCHMENT_BODY_TOP = 250.0F;
+   private static final float PARCHMENT_BODY_BOTTOM = -270.0F;
+   private static final float PARCHMENT_LINE_HEIGHT = 40.0F;
+   private static final int PARCHMENT_LINE_CODEPOINTS = 32;
+   private static final float PARCHMENT_TEXT_SCALE = 1.08F;
    static final float ANSWER_CAP = 36.0F;
    static final float ANSWER_WIDTH = 1088.0F;
    static final float ANSWER_HEIGHT = 98.0F;
@@ -132,8 +144,19 @@ public final class Overlay {
    private Word current;
    private String reason = "";
    private String message = "";
+   private String messageTitle = "学习提示";
    private int messagePage;
+   private boolean updateNoticeOpen;
    private int guidePage;
+   private float parchmentScroll;
+   private boolean parchmentDragging;
+   private float parchmentDragY;
+   private boolean parchmentVisible;
+   private int parchmentWheelDelta;
+   private InputProcessor parchmentWheelProcessor;
+   private InputProcessor parchmentPreviousProcessor;
+   private InputProcessor parchmentInstalledProcessor;
+   private int realmCardPage;
    private Overlay.Mode guideReturn = Overlay.Mode.SETTINGS;
    private boolean revealed;
    private int meaningPage;
@@ -148,6 +171,14 @@ public final class Overlay {
    private float hudStartX;
    private float hudStartY;
    private Overlay.Button hudButton;
+   private boolean playGuideCaptured;
+   private boolean playGuideDragging;
+   private float playGuideStartX;
+   private float playGuideStartY;
+   private float playGuidePressX;
+   private float playGuidePressY;
+   private float playGuideDrawX;
+   private float playGuideDrawY;
    static final long NOTEBOOK_HOLD_NANOS = 650000000L;
    private long pressAt;
    private float pressX;
@@ -160,6 +191,7 @@ public final class Overlay {
    private Texture circle;
    private Texture speakerIcon;
    private Texture sprig;
+   private Texture realmBackgroundTexture;
    private BitmapFont font;
    private final BitmapFont baseFont;
    private final OverlayFonts overlayFonts;
@@ -202,6 +234,7 @@ public final class Overlay {
    private String screeningNumber = "";
    private boolean nextScreeningBatch;
    private boolean screeningExport;
+   private boolean lastImportAppliedToRun;
    private int screeningPage;
    private String screeningFeedback = "";
    final Pronunciation pronunciation;
@@ -588,24 +621,7 @@ public final class Overlay {
    }
 
    void scopeConfirmed() {
-      if (this.nextRunBook != null) {
-         boolean var1 = this.scope != null
-            && !this.scope.isEmpty()
-            && this.nextRunBook.chapters.stream().filter(chapter -> this.scope.contains(chapter.id)).count() == this.scope.size();
-         this.nextRunBook = null;
-         if (var1) {
-            this.storage.reviewMode = true;
-            this.storage.save();
-            this.progress.reviewMode(true);
-         }
-
-         try {
-            this.storage.saveNextRunBook(null);
-         } catch (IOException var2) {
-            this.notice = "未能清除下局预约，开局时可手动选组。";
-         }
-      }
-
+      this.nextRunBook = null;
       this.selectingScope = false;
       this.queue.clear();
       this.current = null;
@@ -618,6 +634,14 @@ public final class Overlay {
          this.queue.clear();
          this.current = null;
          this.actChanged();
+         ActReview review = this.journey == null ? null : this.journey.run.state().actReview;
+         if (review != null && !review.questions.isEmpty()) {
+            this.showFirstTriggerNotice(
+               "act",
+               "跨幕考试首次触发\n本幕错误压力达到 2 次的单词会各考一次。\n答对清除该词压力；答错保留压力，不改普通学习记录。",
+               () -> this.change(Overlay.Mode.ACT_REVIEW)
+            );
+         }
       }
    }
 
@@ -684,6 +708,11 @@ public final class Overlay {
                         this.roomChallenge.clear();
                         this.examPage = 0;
                         this.examChanged();
+                        this.showFirstTriggerNotice(
+                           "cet4",
+                           "战后四级首次触发\n先选要强化的卡牌和数值，再完成 20 词考试。\n答对题数只影响本次强化成功率，不改变本局压力。",
+                           () -> this.change(Overlay.Mode.EXAM)
+                        );
                      }
                   }
                }
@@ -841,7 +870,76 @@ public final class Overlay {
          this.current = null;
          this.roomChallenge.clear();
          this.deathChanged();
+         DeathReview review = this.journey == null ? null : this.journey.death();
+         if (review != null && "CHOICE".equals(review.stage)) {
+            this.showFirstTriggerNotice(
+               "revival",
+               "复活考首次触发\n先选择春秋蝉或三气归来。选择三气归来后参加复活考，按答对比例决定复活生命。\n未答的词不会计入错误。",
+               () -> this.change(Overlay.Mode.DEATH_CHECK)
+            );
+         }
       }
+   }
+
+   void firstPressureNotice() {
+      this.showFirstTriggerNotice(
+         "pressure",
+         "错词压力首次触发\n同一单词累计错误达到 2 次后，会被计入跨幕考试，并使敌方获得压力增益。\n进房挑战只能削减本房增益，跨幕考试答对才会清除该词压力。",
+         () -> this.change(Overlay.Mode.HIDDEN)
+      );
+   }
+
+   private void showFirstTriggerNotice(String kind, String text, Runnable after) {
+      boolean seen;
+      if ("cet4".equals(kind)) seen = this.storage.firstCET4NoticeSeen;
+      else if ("act".equals(kind)) seen = this.storage.firstActNoticeSeen;
+      else if ("pressure".equals(kind)) seen = this.storage.firstPressureNoticeSeen;
+      else if ("revival".equals(kind)) seen = this.storage.firstRevivalNoticeSeen;
+      else return;
+      if (seen) return;
+      if ("cet4".equals(kind)) this.storage.firstCET4NoticeSeen = true;
+      else if ("act".equals(kind)) this.storage.firstActNoticeSeen = true;
+      else if ("pressure".equals(kind)) this.storage.firstPressureNoticeSeen = true;
+      else this.storage.firstRevivalNoticeSeen = true;
+      this.storage.save();
+      this.showMessage(text, after);
+   }
+
+   void showUpdateNotice() {
+      if (this.updateNoticeOpen || this.mode == Overlay.Mode.MESSAGE || !UpdateNotice.shouldShow(this.storage)) return;
+      Overlay.Mode returnMode = this.mode;
+      this.updateNoticeOpen = true;
+      this.showMessage(UpdateNotice.CONTENT, () -> {
+         UpdateNotice.acknowledge(this.storage);
+         this.updateNoticeOpen = false;
+         this.change(returnMode);
+      });
+      this.messageTitle = "版本更新 " + UpdateNotice.VERSION;
+   }
+
+   String starEyeDescription(EnemyPressure.Snapshot currentBattle) {
+      if (this.journey == null) return "有意思...有意思 NL 记录本局错词提供的敌方增益。";
+      JourneyRunSave.State state = this.journey.run.state();
+      EnemyPressure.WordPressure words = new EnemyPressure.WordPressure(this.course(), state.pressure);
+      boolean inBattle = currentBattle != null;
+      EnemyPressure.Snapshot result = inBattle ? currentBattle : new EnemyPressure.Snapshot(
+         words, Math.max(1, state.pressureAct), 0, false, EnemyPressure.scoreGuideEquipped());
+      String text = "当前错词压力合计：" + words.total
+         + " NL ≥2 次 " + words.atTwo + " 词 → 多层护甲 +" + words.plated()
+         + " NL ≥3 次 " + words.atThree + " 词 → 金属化 +" + words.metallicize()
+         + " NL ≥4 次 " + words.atFour + " 词 → 力量 +" + words.strength()
+         + " NL 错词提供再生 +0"
+         + (inBattle ? " NL 本场开战结算" : " NL 下场预估（未扣本房答题）")
+         + " NL 护甲 " + result.plated + " · 金属化 " + result.metallicize
+         + " NL 再生 " + result.regeneration + " · 力量 " + result.strength;
+      if (result.act > 0) {
+         text += " NL 第 " + result.act + " 幕前三项基础 " + EnemyPressure.Snapshot.baseLayers(result.act)
+            + " · 力量 " + EnemyPressure.Snapshot.baseStrength(result.act);
+         if (result.roomReduction > 0) text += " NL 本房答对减前三项各 " + result.roomReduction;
+         if (result.perfectRoom) text += " NL 本房全对减力量 1";
+         if (result.scoreGuide) text += " NL 提分秘籍减前三项各 1";
+      }
+      return text;
    }
 
    void deathChanged() {
@@ -945,18 +1043,8 @@ public final class Overlay {
       this.selectedScope.clear();
       this.nextRunBook = null;
 
-      try {
-         String var1 = this.storage.loadNextRunBook();
-
-         for (CoursePart var2 : this.catalog.parts) {
-            if (var2.id.equals(var1)) {
-               this.nextRunBook = var2;
-               break;
-            }
-         }
-      } catch (IOException var4) {
-         this.notice = "无法读取预选词组，请手动选组。";
-      }
+      try { this.storage.saveNextRunBook(null); }
+      catch (IOException ignored) { }
 
       this.lastScope.clear();
       try {
@@ -969,20 +1057,10 @@ public final class Overlay {
          this.notice = "无法读取上一局选词，已默认全选。";
       }
 
-      if (this.nextRunBook == null) {
-         this.selectedScope.addAll(this.lastScope);
-      } else {
-         for (Chapter chapter : this.nextRunBook.chapters) {
-            this.selectedScope.add(chapter.id);
-         }
-      }
+      this.selectedScope.addAll(this.lastScope);
       this.scopeProgress.clear();
-      Set<String> reservedChapters = new HashSet<>();
-      if (this.nextRunBook != null) {
-         for (Chapter chapter : this.nextRunBook.chapters) reservedChapters.add(chapter.id);
-      }
       for (Chapter chapter : this.catalog.chapters) {
-         this.scopeProgress.put(chapter.id, this.progress.chapterProgress(chapter, this.storage.reviewMode || reservedChapters.contains(chapter.id)));
+         this.scopeProgress.put(chapter.id, this.progress.chapterProgress(chapter, this.storage.reviewMode));
       }
 
       this.scopePart = null;
@@ -1046,8 +1124,6 @@ public final class Overlay {
          description = shorten(this.scopePart.name, 38) + " · 点击章节切换是否加入本局";
       } else if (this.catalog.parts.isEmpty()) {
          description = "暂无词表，进入游戏后可在学习设置中导入。";
-      } else if (this.nextRunBook != null) {
-         description = "已预选预约词表「" + shorten(this.nextRunBook.name, 28) + "」，可调整章节。";
       } else {
          description = "沿用上一局选择和学习进度 · 新词表默认选中";
       }
@@ -1080,6 +1156,16 @@ public final class Overlay {
       }
    }
 
+   private void cycleEnglishTestFont() {
+      this.selectEnglishTestFont(OverlayFonts.next(this.storage.englishTestFont));
+   }
+
+   private void selectEnglishTestFont(String face) {
+      this.storage.englishTestFont = face;
+      this.storage.save();
+      this.notice = "英文题面字体已切换为「" + OverlayFonts.label(this.storage.englishTestFont) + "」";
+   }
+
    private void finishReviewGuide() {
       this.storage.reviewGuideSeen = true;
       this.storage.save();
@@ -1090,6 +1176,8 @@ public final class Overlay {
       if (this.journalSettings()) {
          this.guideReturn = this.mode;
          this.guidePage = 0;
+         this.parchmentVisible = false;
+         this.parchmentScroll = 0.0F;
          this.change(Overlay.Mode.GUIDE);
       }
    }
@@ -1101,7 +1189,28 @@ public final class Overlay {
    private void finishGuide() {
       this.storage.guideSeen = true;
       this.storage.save();
+      this.parchmentVisible = false;
       this.change(this.guideReturn);
+   }
+
+   private void minimizePlayGuide() {
+      this.parchmentVisible = false;
+      this.change(this.guideReturn);
+   }
+
+   private void closePlayGuide() {
+      this.parchmentVisible = false;
+      this.storage.playGuideFloatVisible = false;
+      this.storage.save();
+      this.change(this.guideReturn);
+   }
+
+   private void openPlayGuideFromFloat() {
+      this.guideReturn = this.mode;
+      this.guidePage = GuideContent025.TITLES.length - 1;
+      this.parchmentVisible = true;
+      this.parchmentScroll = 0.0F;
+      this.change(Overlay.Mode.GUIDE);
    }
 
    private void nextGuidePage() {
@@ -1154,6 +1263,7 @@ public final class Overlay {
 
    void openRealm() {
       if (this.mode != Overlay.Mode.REALM) {
+         this.realmCardPage = 0;
          if (this.mode != Overlay.Mode.RIVER_CHECK) {
             this.riverReturnMode = this.mode;
          }
@@ -1228,6 +1338,7 @@ public final class Overlay {
 
       this.dimensions();
       this.layout();
+      this.syncParchmentScrollInput();
       boolean var13 = var3 || this.mode != Overlay.Mode.HIDDEN;
       boolean var5 = Gdx.input.isButtonPressed(0) || Gdx.input.isTouched();
       boolean var6 = Gdx.input.justTouched();
@@ -1237,6 +1348,14 @@ public final class Overlay {
 
       float var7 = Gdx.input.getX() * this.width / Math.max(1, Gdx.graphics.getWidth());
       float var8 = this.height - Gdx.input.getY() * this.height / Math.max(1, Gdx.graphics.getHeight());
+      if (this.playGuideInput(var7, var8, var5)) {
+         this.wasDown = var5;
+         return true;
+      }
+      if (this.parchmentInput(var7, var8, var5, var6)) {
+         this.wasDown = var5;
+         return true;
+      }
       if (!this.hudCaptured && var5 && !this.wasDown && this.armed && this.hudButton != null && this.hudButton.contains(var7, var8)) {
          this.hudCaptured = true;
          this.hudDragging = this.hudInterrupted = false;
@@ -1395,6 +1514,206 @@ public final class Overlay {
       }
    }
 
+   private boolean showPlayGuideFloat() {
+      return this.storage.playGuideFloatVisible
+         && this.mode != Overlay.Mode.GUIDE
+         && (this.mode == Overlay.Mode.HIDDEN || this.journalSettings());
+   }
+
+   private float[] playGuideRect() {
+      float s = this.scale;
+      float width = 228.0F * s;
+      float height = 58.0F * s;
+      float wordX = this.hudOffset(this.storage.hudX, this.width, 160.0F, 14.0F, 18.0F);
+      float wordY = this.hudOffset(this.storage.hudY, this.height, 64.0F, 16.0F, 24.0F);
+      float defaultX = wordX + 168.0F * s;
+      if (defaultX + width > this.width - 14.0F * s) defaultX = wordX - (228.0F + 8.0F) * s;
+      if (defaultX < 14.0F * s) defaultX = this.width - width - 14.0F * s;
+      float defaultY = wordY;
+      if (defaultY + height > this.height - 16.0F * s) defaultY = this.height - height - 16.0F * s;
+      float x = this.hudOffset(this.storage.playGuideX, this.width, 228.0F, 14.0F, defaultX / Math.max(0.01F, s));
+      float y = this.hudOffset(this.storage.playGuideY, this.height, 58.0F, 16.0F, defaultY / Math.max(0.01F, s));
+      if (this.playGuideCaptured && this.playGuideDragging) {
+         x = this.playGuideDrawX;
+         y = this.playGuideDrawY;
+      }
+      return new float[]{x, y, width, height};
+   }
+
+   private boolean playGuideInput(float x, float y, boolean down) {
+      if (!this.playGuideCaptured) {
+         if (!this.showPlayGuideFloat() || !down || this.wasDown || !this.armed) return false;
+         float[] rect = this.playGuideRect();
+         if (x < rect[0] || x > rect[0] + rect[2] || y < rect[1] || y > rect[1] + rect[3]) return false;
+         this.playGuideCaptured = true;
+         this.playGuideDragging = false;
+         this.playGuideStartX = rect[0];
+         this.playGuideStartY = rect[1];
+         this.playGuideDrawX = rect[0];
+         this.playGuideDrawY = rect[1];
+         this.playGuidePressX = x;
+         this.playGuidePressY = y;
+         this.pressed = -1;
+         return true;
+      }
+
+      float dx = x - this.playGuidePressX;
+      float dy = y - this.playGuidePressY;
+      if (down) {
+         if (dx * dx + dy * dy >= 14.0F * this.scale * 14.0F * this.scale) this.playGuideDragging = true;
+         if (this.playGuideDragging) {
+            float maxX = Math.max(0.0F, this.width - 228.0F * this.scale - 28.0F * this.scale);
+            float maxY = Math.max(0.0F, this.height - 58.0F * this.scale - 32.0F * this.scale);
+            this.playGuideDrawX = Math.max(14.0F * this.scale, Math.min(maxX + 14.0F * this.scale, this.playGuideStartX + dx));
+            this.playGuideDrawY = Math.max(16.0F * this.scale, Math.min(maxY + 16.0F * this.scale, this.playGuideStartY + dy));
+         }
+         return true;
+      }
+
+      float[] rect = this.playGuideRect();
+      boolean click = !this.playGuideDragging && x >= rect[0] && x <= rect[0] + rect[2] && y >= rect[1] && y <= rect[1] + rect[3];
+      boolean close = click && x >= rect[0] + rect[2] - 36.0F * this.scale;
+      if (this.playGuideDragging) {
+         this.storage.playGuideX = this.normalizeHud(this.playGuideDrawX, this.width, 228.0F, 14.0F);
+         this.storage.playGuideY = this.normalizeHud(this.playGuideDrawY, this.height, 58.0F, 16.0F);
+         this.storage.save();
+      } else if (close) {
+         this.storage.playGuideFloatVisible = false;
+         this.storage.save();
+      } else if (click) {
+         this.openPlayGuideFromFloat();
+      }
+      this.playGuideCaptured = false;
+      this.playGuideDragging = false;
+      return true;
+   }
+
+   private void drawPlayGuideFloat(SpriteBatch batch) {
+      if (!this.showPlayGuideFloat()) return;
+      float[] rect = this.playGuideRect();
+      float x = rect[0], y = rect[1], s = this.scale;
+      float closeWidth = 36.0F * s;
+      this.rounded(batch, x, y - 3.0F * s, rect[2], rect[3], 12.0F * s, this.palette.SHADOW);
+      this.rounded(batch, x, y, rect[2], rect[3], 12.0F * s, this.palette.BRASS);
+      this.rounded(batch, x + 2.0F * s, y + 2.0F * s, rect[2] - 4.0F * s, rect[3] - 4.0F * s, 10.0F * s, this.palette.COVER);
+      this.rect(batch, x + rect[2] - closeWidth, y + 5.0F * s, 1.0F * s, rect[3] - 10.0F * s, this.palette.EDGE);
+      this.centered(batch, "游玩步骤", x, y + rect[3] / 2.0F, rect[2] - closeWidth, 0.76F, this.palette.ON_COVER);
+      this.centered(batch, "×", x + rect[2] - closeWidth, y + rect[3] / 2.0F, closeWidth, 0.9F, this.palette.BRASS);
+   }
+
+   private boolean parchmentInput(float x, float y, boolean down, boolean justTouched) {
+      if (this.mode != Overlay.Mode.GUIDE || this.guidePage != GuideContent025.TITLES.length - 1 || !this.parchmentVisible) return false;
+      float s = this.scale;
+      float left = this.width / 2.0F - 200.0F * s;
+      float bottom = this.height / 2.0F - 270.0F * s;
+      float right = this.width / 2.0F + 805.0F * s;
+      float top = this.height / 2.0F + 250.0F * s;
+      if (down && !this.wasDown && x >= left && x <= right && y >= bottom && y <= top) {
+         this.parchmentDragging = true;
+         this.parchmentDragY = y;
+         this.pressed = -1;
+         return true;
+      }
+      if (this.parchmentDragging) {
+         if (down) {
+            this.parchmentScroll = this.clampParchmentScroll(this.parchmentScroll + (y - this.parchmentDragY) / Math.max(0.01F, s));
+            this.parchmentDragY = y;
+            return true;
+         }
+         this.parchmentDragging = false;
+         return true;
+      }
+      int wheel = this.parchmentWheelDelta;
+      this.parchmentWheelDelta = 0;
+      if (wheel != 0 && x >= left && x <= right && y >= bottom && y <= top) {
+         this.parchmentScroll = this.clampParchmentScroll(this.parchmentScroll + wheel * 42.0F / Math.max(0.01F, s));
+         return true;
+      }
+      return false;
+   }
+
+   private void syncParchmentScrollInput() {
+      if (Gdx.input == null) return;
+      boolean active = this.mode == Overlay.Mode.GUIDE
+         && this.guidePage == GuideContent025.TITLES.length - 1
+         && this.parchmentVisible;
+      try {
+         if (!active) {
+            if (this.parchmentInstalledProcessor != null) {
+               if (Gdx.input.getInputProcessor() == this.parchmentInstalledProcessor) {
+                  Gdx.input.setInputProcessor(this.parchmentPreviousProcessor);
+               }
+               this.parchmentInstalledProcessor = null;
+               this.parchmentPreviousProcessor = null;
+               this.parchmentWheelDelta = 0;
+            }
+            return;
+         }
+         if (this.parchmentInstalledProcessor != null) return;
+         if (this.parchmentWheelProcessor == null) {
+            this.parchmentWheelProcessor = new InputAdapter() {
+               @Override public boolean scrolled(int amount) {
+                  parchmentWheelDelta += amount;
+                  return false;
+               }
+            };
+         }
+         InputProcessor current = Gdx.input.getInputProcessor();
+         this.parchmentPreviousProcessor = current;
+         this.parchmentInstalledProcessor = current == null
+            ? this.parchmentWheelProcessor
+            : new InputMultiplexer(this.parchmentWheelProcessor, current);
+         Gdx.input.setInputProcessor(this.parchmentInstalledProcessor);
+      } catch (LinkageError | RuntimeException ignored) {
+         this.parchmentInstalledProcessor = null;
+         this.parchmentPreviousProcessor = null;
+      }
+   }
+
+   private float clampParchmentScroll(float value) {
+      float max = this.parchmentMaxScroll();
+      return Math.max(0.0F, Math.min(max, value));
+   }
+
+   private float parchmentMaxScroll() {
+      float contentHeight = this.parchmentLines().size() * PARCHMENT_LINE_HEIGHT;
+      float viewportHeight = PARCHMENT_BODY_TOP - PARCHMENT_BODY_BOTTOM;
+      return Math.max(0.0F, contentHeight - viewportHeight);
+   }
+
+   private List<String> parchmentLines() {
+      ArrayList<String> lines = new ArrayList<String>();
+      String body = GuideContent025.BODIES[GuideContent025.BODIES.length - 1];
+      String[] paragraphs = body.split("\\n", -1);
+      for (int paragraph = 0; paragraph < paragraphs.length; paragraph++) {
+         String raw = paragraphs[paragraph];
+         if (raw.isEmpty()) {
+            lines.add("");
+            continue;
+         }
+         int offset = 0;
+         while (offset < raw.length()) {
+            int count = Math.min(PARCHMENT_LINE_CODEPOINTS, raw.codePointCount(offset, raw.length()));
+            int end = raw.offsetByCodePoints(offset, count);
+            if (end < raw.length()) {
+               int preferred = raw.offsetByCodePoints(end, -1);
+               int floor = raw.offsetByCodePoints(offset, Math.max(1, count - 8));
+               while (preferred > floor) {
+                  char value = raw.charAt(preferred);
+                  if ("，。；：、）》】！？".indexOf(value) >= 0) {
+                     end = raw.offsetByCodePoints(preferred, 1);
+                     break;
+                  }
+                  preferred = raw.offsetByCodePoints(preferred, -1);
+               }
+            }
+            lines.add(raw.substring(offset, end).trim());
+            offset = end;
+         }
+      }
+      return lines;
+   }
+
    private void dimensions() {
       try {
          this.width = this.widthField.getInt(null);
@@ -1416,8 +1735,9 @@ public final class Overlay {
    }
 
    private Overlay.Button button(String var1, float var2, float var3, float var4, float var5, Runnable var6) {
+      float verticalOffset = this.mode == Overlay.Mode.RULES ? RULES_CONTENT_SHIFT : 0.0F;
       Overlay.Button var7 = new Overlay.Button(
-         var1, this.width / 2.0F + var2 * this.scale, this.height / 2.0F + var3 * this.scale, var4 * this.scale, var5 * this.scale, var6
+         var1, this.width / 2.0F + var2 * this.scale, this.height / 2.0F + (var3 + verticalOffset) * this.scale, var4 * this.scale, var5 * this.scale, var6
       );
       this.buttons.add(var7);
       return var7;
@@ -1486,7 +1806,7 @@ public final class Overlay {
          this.layoutScreeningBatch();
       } else if (this.mode == Overlay.Mode.SCREEN_METHOD) {
          this.settingRow("在当前界面刷词", 96.0F, this::startScreening);
-         this.settingRow("边爬塔边刷词 · 下一局生效", -9.0F, this::scheduleTowerBatch);
+         this.settingRow("边爬塔边刷词 · 当前局立即生效", -9.0F, this::scheduleTowerBatch);
          this.button("返回选词数", -250.0F, -335.0F, 500.0F, 64.0F, () -> this.change(this.screeningMethodBack));
       } else if (this.mode == Overlay.Mode.SCREEN_QUESTION) {
          int var3 = this.screeningBatch.answered();
@@ -1604,27 +1924,34 @@ public final class Overlay {
          this.button("返回设置", -250.0F, -365.0F, 500.0F, 60.0F, () -> this.change(Overlay.Mode.DIFFICULTY));
       } else if (this.mode == Overlay.Mode.RULES) {
          StudyHealthRules var45 = this.storage.healthRules;
-         this.ruleNumber(
-            "每几个低错通关词（" + this.progress.target() + "/" + this.progress.target() + "）奖一次",
-            var45.rewardEvery,
-            215.0F,
-            1,
-            1000,
-            var1x -> var45.rewardEvery = var1x
-         );
-         this.ruleNumber("每次奖励最大生命值", var45.rewardHp, 150.0F, 0, 1000, var1x -> var45.rewardHp = var1x);
-         this.ruleNumber("首次通过时最多允许累计错误", var45.rewardMaxErrors, 85.0F, 0, 1000, var1x -> var45.rewardMaxErrors = var1x);
-         this.button("错误依据：" + (var45.consecutive ? "连续错误" : "累计错误"), -500.0F, 20.0F, 1000.0F, 50.0F, () -> {
-            var45.consecutive = !var45.consecutive;
+         float contentWidth = this.rulesContentWidth();
+         float cardGap = 48.0F;
+         float cardWidth = (contentWidth - cardGap) / 2.0F;
+         float leftCard = -contentWidth / 2.0F;
+         float rightCard = leftCard + cardWidth + cardGap;
+         float optionLeft = rightCard + (cardWidth - 280.0F) / 2.0F;
+         this.ruleCardNumber(leftCard + cardWidth - 208.0F, var45.rewardMaxErrors, 195.0F, 0, 1000, value -> var45.rewardMaxErrors = value);
+         this.ruleCardNumber(leftCard + cardWidth - 208.0F, var45.rewardEvery, 115.0F, 1, 1000, value -> var45.rewardEvery = value);
+         this.ruleCardNumber(leftCard + cardWidth - 208.0F, var45.rewardHp, 35.0F, 0, 1000, value -> var45.rewardHp = value);
+         this.button("累计错误", optionLeft, 195.0F, 132.0F, 44.0F, () -> {
+            var45.consecutive = false;
             this.saveRules();
-         });
-         this.button("扣血方式：" + (var45.everyBlock ? "每满次数扣固定值" : "逐次递增"), -500.0F, -45.0F, 1000.0F, 50.0F, () -> {
-            var45.everyBlock = !var45.everyBlock;
+         }).selected = !var45.consecutive;
+         this.button("连续错误", optionLeft + 148.0F, 195.0F, 132.0F, 44.0F, () -> {
+            var45.consecutive = true;
             this.saveRules();
-         });
-         this.ruleNumber(var45.everyBlock ? "每满几次错误扣一次" : "从第几次错误开始扣血", var45.penaltyStart, -110.0F, 1, 1000, var1x -> var45.penaltyStart = var1x);
-         this.ruleNumber(var45.everyBlock ? "每次扣除最大生命值" : "首次扣血 / 后续每次递增量", var45.penaltyHp, -175.0F, 0, 1000, var1x -> var45.penaltyHp = var1x);
-         this.button("返回设置", -250.0F, -335.0F, 500.0F, 60.0F, () -> this.change(Overlay.Mode.DIFFICULTY));
+         }).selected = var45.consecutive;
+         this.button("逐次递增", optionLeft, 125.0F, 132.0F, 44.0F, () -> {
+            var45.everyBlock = false;
+            this.saveRules();
+         }).selected = !var45.everyBlock;
+         this.button("按组固定", optionLeft + 148.0F, 125.0F, 132.0F, 44.0F, () -> {
+            var45.everyBlock = true;
+            this.saveRules();
+         }).selected = var45.everyBlock;
+         this.ruleCardNumber(rightCard + cardWidth - 208.0F, var45.penaltyStart, 55.0F, 1, 1000, value -> var45.penaltyStart = value);
+         this.ruleCardNumber(rightCard + cardWidth - 208.0F, var45.penaltyHp, -25.0F, 0, 1000, value -> var45.penaltyHp = value);
+         this.button("返回设置", -280.0F, -543.0F, 560.0F, 60.0F, () -> this.change(Overlay.Mode.DIFFICULTY));
       } else if (this.mode == Overlay.Mode.REPORT) {
          this.button("总结词组", -480.0F, -110.0F, 460.0F, 86.0F, () -> this.reportStatus = this.summarizeRunWords()).primary = true;
          this.button("生成本局报告", 20.0F, -110.0F, 460.0F, 86.0F, () -> this.journey.reportDecision(true));
@@ -1742,6 +2069,16 @@ public final class Overlay {
          this.button("开始 " + var31 + " 题", -420.0F, -130.0F, 840.0F, 100.0F, () -> this.startRoomChallenge(this.storage.roomBaseQuestions)).enabled = var31 > 0;
          if (this.rooms != null && this.rooms.canAdd()) {
             this.button((var29 ? "已主动追加 +5" : "主动追加 +5") + " · 本局已完成 " + this.rooms.extraReviews() + " 次", -420.0F, 10.0F, 840.0F, 80.0F, this.rooms::addFive).enabled = !var29;
+         } else if (this.rooms != null && this.journey != null && this.journey.run.state().wristBladeDone) {
+            this.button("－1", -420.0F, 10.0F, 250.0F, 75.0F, () -> {
+               this.storage.roomBaseQuestions = Math.max(1, this.storage.roomBaseQuestions - 1);
+               this.storage.save();
+            }).enabled = this.storage.roomBaseQuestions > 1;
+            this.button("袖剑 +5 · 基础 " + this.storage.roomBaseQuestions + " 题", -145.0F, 10.0F, 290.0F, 75.0F, () -> {}).enabled = false;
+            this.button("＋1", 170.0F, 10.0F, 250.0F, 75.0F, () -> {
+               this.storage.roomBaseQuestions = Math.min(100, this.storage.roomBaseQuestions + 1);
+               this.storage.save();
+            }).enabled = this.storage.roomBaseQuestions < 100;
          }
 
          this.button("调整基础题量", -300.0F, -260.0F, 600.0F, 65.0F, () -> this.change(Overlay.Mode.ROOM_SETTINGS));
@@ -2087,6 +2424,24 @@ public final class Overlay {
       if (this.riverRealm.error() != null) {
          this.button("重试保存并继续", -240.0F, -260.0F, 480.0F, 85.0F, this.riverRealm::retry);
       } else if (this.mode == Overlay.Mode.REALM) {
+         List<AbstractCard> cards = this.riverRealm.realmCards();
+         int pages = Math.max(1, (cards.size() + 11) / 12);
+         this.realmCardPage = Math.max(0, Math.min(this.realmCardPage, pages - 1));
+         int first = this.realmCardPage * 12;
+         for (int i = 0; i < 12 && first + i < cards.size(); i++) {
+            AbstractCard card = cards.get(first + i);
+            int column = i % 4;
+            int row = i / 4;
+            int index = first + i;
+            Overlay.Button button = this.button(this.realmCardLabel(card), -650.0F + column * 330.0F, 145.0F - row * 245.0F,
+               300.0F, 220.0F, () -> this.riverRealm.chooseRealmCard(index));
+            button.realmCard025 = card;
+         }
+         if (!cards.isEmpty()) {
+            this.button("上一页", -520.0F, -390.0F, 240.0F, 52.0F, () -> this.realmCardPage--).enabled = this.realmCardPage > 0;
+            this.button("随机职业牌 " + (this.realmCardPage + 1) + "/" + pages + " · 共 " + cards.size() + " 张", -265.0F, -390.0F, 530.0F, 52.0F, () -> { });
+            this.button("下一页", 280.0F, -390.0F, 240.0F, 52.0F, () -> this.realmCardPage++).enabled = this.realmCardPage + 1 < pages;
+         }
          this.button("返回火堆（不消耗行动）", -350.0F, -350.0F, 700.0F, 80.0F, this.riverRealm::leaveRealm);
       } else {
          RiverReview var3 = this.riverRealm.review();
@@ -2108,18 +2463,25 @@ public final class Overlay {
       } else {
          RiverState var2 = this.riverRealm.river();
          if (this.mode == Overlay.Mode.REALM) {
-            this.fitLabel(var1, "知之为知之，不知为不知", 280.0F, 1000.0F, 40.0F, 1.05F, this.palette.HEADING);
+            this.drawRealmBackground(var1);
+            this.fitLabel(var1, "元境 · 从所有角色职业牌中选择一张", 280.0F, 1000.0F, 40.0F, 1.05F, this.palette.HEADING);
             Texture var5 = RelicArt.texture("realm-large");
             if (var5 != null) {
                var1.setColor(Color.WHITE);
                var1.draw(var5, this.width / 2.0F - 128.0F * this.scale, this.height / 2.0F - 70.0F * this.scale, 256.0F * this.scale, 256.0F * this.scale);
             }
 
-            this.fitLabel(var1, var2.realm ? "已获得遗物“元境”：战斗开始时获得1层仪式。" : "需完整掌握至少16组，并持有“逆流河”。", -110.0F, 1000.0F, 60.0F, 0.94F, this.palette.TEXT);
+            if (this.riverRealm.realmCardChosen()) {
+               this.fitLabel(var1, "已选牌加入手牌 · 本次选择已完成", -300.0F, 1000.0F, 50.0F, 0.94F, this.palette.MINT);
+            } else if (this.riverRealm.realmCards().isEmpty()) {
+               this.fitLabel(var1, "没有读取到可选的职业牌。", -300.0F, 1000.0F, 50.0F, 0.94F, this.palette.ROSE);
+            } else {
+               this.fitLabel(var1, var2.realm ? "已获得遗物“元境”：战斗开始时获得1层仪式。" : "需完整掌握至少16组，并持有“逆流河”。", -300.0F, 1000.0F, 50.0F, 0.94F, this.palette.TEXT);
+            }
             this.fitLabel(
                var1,
                "当前完整掌握 " + this.riverRealm.completedGroups() + " 组 · " + (var2.owned ? "持有逆流河" : "未持有逆流河") + "\n进入与返回均不消耗火堆行动。",
-               -190.0F,
+               -335.0F,
                1000.0F,
                64.0F,
                0.82F,
@@ -2154,6 +2516,57 @@ public final class Overlay {
             }
          }
       }
+   }
+
+   private void drawRealmBackground(SpriteBatch batch) {
+      if (this.realmBackgroundTexture == null && Gdx.files != null) {
+         try {
+            this.realmBackgroundTexture = new Texture(Gdx.files.internal("vocabularyspire/images/realm-background.jpg"));
+            this.realmBackgroundTexture.setFilter(TextureFilter.Linear, TextureFilter.Linear);
+         } catch (RuntimeException ignored) {
+            this.realmBackgroundTexture = null;
+         }
+      }
+      if (this.realmBackgroundTexture != null) {
+         batch.setColor(1.0F, 1.0F, 1.0F, 0.78F);
+         batch.draw(this.realmBackgroundTexture, this.width / 2.0F - 535.0F * this.scale, this.height / 2.0F - 300.0F * this.scale,
+            1070.0F * this.scale, 600.0F * this.scale);
+         batch.setColor(Color.WHITE);
+      }
+   }
+
+   private String realmCardLabel(AbstractCard card) {
+      try {
+         Object name = card.getClass().getField("name").get(card);
+         Object type = card.getClass().getField("type").get(card);
+         return String.valueOf(name) + " · " + String.valueOf(type);
+      } catch (LinkageError | Exception ignored) {
+         return "选择卡牌";
+      }
+   }
+
+   private void drawRealmCard(SpriteBatch batch, Overlay.Button button, boolean pressed) {
+      if (button.realmCard025 == null) return;
+      Object card = button.realmCard025;
+      float x = button.x + button.w / 2.0F;
+      float y = button.y + button.h / 2.0F;
+      setCardFloat(card, "current_x", x);
+      setCardFloat(card, "target_x", x);
+      setCardFloat(card, "current_y", y);
+      setCardFloat(card, "target_y", y);
+      setCardFloat(card, "angle", 0.0F);
+      setCardFloat(card, "drawScale", 0.60F * this.scale * (pressed ? 0.96F : 1.0F));
+      setCardFloat(card, "targetDrawScale", 0.60F * this.scale * (pressed ? 0.96F : 1.0F));
+      try {
+         card.getClass().getMethod("render", SpriteBatch.class).invoke(card, batch);
+      } catch (LinkageError | Exception error) {
+         this.themedButton(batch, button, pressed);
+      }
+   }
+
+   private static void setCardFloat(Object card, String name, float value) {
+      try { card.getClass().getField(name).setFloat(card, value); }
+      catch (LinkageError | Exception ignored) { }
    }
 
    private void lessonButtons() {
@@ -2203,7 +2616,7 @@ public final class Overlay {
    private void challengeButtons() {
       if (this.challenge != null && this.challenge.error() == null && this.challenge.opening()) {
          Overlay.Button var1 = this.button(
-            "回家吧我比较适合做一头...［立即获得10点最大生命值，每场战斗获得五点再生］",
+            ChallengeRelic.PIG_OPTION,
             -500.0F,
             this.height * 0.115F / this.scale - 44.0F,
             1000.0F,
@@ -2211,15 +2624,17 @@ public final class Overlay {
             Patch022.action(this, "choosePig024")
          );
          var1.openingOption025 = true;
+         var1.subtitle024 = ChallengeRelic.PIG_HINT;
          Overlay.Button var3 = this.button(
-            "我是个鹤，我要鹤立鸡群［获得抢分卷］", -500.0F, -this.height * 0.005F / this.scale - 44.0F, 1000.0F, 88.0F, Patch022.action(this, "chooseCrane024")
+            ChallengeRelic.SCROLL_OPTION, -500.0F, -this.height * 0.005F / this.scale - 44.0F, 1000.0F, 88.0F, Patch022.action(this, "chooseCrane024")
          );
          var3.openingOption025 = true;
+         var3.subtitle024 = ChallengeRelic.SCROLL_HINT;
       } else if (this.challenge.error() != null) {
          this.button("重试保存并继续", -240.0F, -260.0F, 480.0F, 85.0F, this.challenge::retry);
       } else if (this.challenge.opening()) {
-         this.button("回家吧我比较适合做一头...［立即获得10点最大生命值，每场战斗获得五点再生］", -500.0F, 80.0F, 1000.0F, 90.0F, () -> this.challenge.choose("PIG"));
-         this.button("我是个鹤，我要鹤立鸡群［获得抢分卷］", -500.0F, -50.0F, 1000.0F, 90.0F, () -> this.challenge.choose("SCROLL"));
+         this.button(ChallengeRelic.PIG_OPTION, -500.0F, 80.0F, 1000.0F, 90.0F, () -> this.challenge.choose("PIG")).subtitle024 = ChallengeRelic.PIG_HINT;
+         this.button(ChallengeRelic.SCROLL_OPTION, -500.0F, -50.0F, 1000.0F, 90.0F, () -> this.challenge.choose("SCROLL")).subtitle024 = ChallengeRelic.SCROLL_HINT;
       } else {
          ProtectedRestReview var2 = this.challenge.review();
          if (var2 != null) {
@@ -2638,12 +3053,28 @@ public final class Overlay {
       }).sidebar = true;
       this.button("返回游戏", 545.0F, 315.0F, 204.0F, 58.0F, () -> this.change(Overlay.Mode.HIDDEN));
       if (this.mode == Overlay.Mode.SETTINGS) {
-         this.journalRow("急速刷词模式：" + (this.storage.reviewMode ? "开启" : "关闭"), 99.0F, 121.0F, this::toggleReviewMode);
-         this.journalRow("考试词库-刷词", -25.0F, 86.0F, () -> {
+         this.journalRow("急速刷词模式：" + (this.storage.reviewMode ? "开启" : "关闭"), 55.0F, 78.0F, this::toggleReviewMode);
+         this.journalRow("考试词库-刷词", -35.0F, 78.0F, () -> {
             this.examLibraryBack = Overlay.Mode.SETTINGS;
             this.change(Overlay.Mode.EXAM_LIBRARY);
          });
-         this.journalRow("词表管理", -128.0F, 86.0F, this::openLearningContent);
+         this.journalRow("词表管理", -125.0F, 78.0F, this::openLearningContent);
+         this.journalRow("试题英文：" + OverlayFonts.label(this.storage.englishTestFont) + " · 点击切换", -215.0F, 78.0F, this::cycleEnglishTestFont);
+         String[] faces = new String[]{"ROBOTO", "LATO", "LORA"};
+            float[] faceX = new float[]{-305.0F, -5.0F, 295.0F};
+         for (int i = 0; i < faces.length; i++) {
+            final String face = faces[i];
+            Overlay.Button preview = this.button(
+               OverlayFonts.label(face).split(" · ")[0] + " · strategy",
+               faceX[i],
+                  -376.0F,
+                  280.0F,
+                  72.0F,
+               () -> this.selectEnglishTestFont(face)
+            );
+            preview.fontPreview025 = face;
+            preview.selected = face.equals(this.storage.englishTestFont);
+         }
       } else if (this.mode == Overlay.Mode.DIFFICULTY) {
          this.journalRow("本局暂停查词：" + (this.suspended ? "开启" : "关闭"), 161.0F, 64.0F, this::toggleReviewPause);
          this.journalRow("出牌查词：" + (this.storage.cards ? "开启" : "关闭"), 79.0F, 64.0F, () -> {
@@ -2853,14 +3284,15 @@ public final class Overlay {
          Course var4 = WordGroups.book(var3, "tower:" + this.screeningSource.id + ":" + var1.id, var2);
          this.applyCourse(this.catalog.append(var4, var3));
          CoursePart var5 = this.catalog.parts.get(this.catalog.findPart(CoursePart.fingerprint(var4.chapters)));
-         this.storage.saveNextRunBook(var5.id);
+         this.includeExistingPartInCurrentRun(var5);
+         this.storage.saveNextRunBook(null);
          this.showMessage(
-            "已加入游戏词表，共 " + var5.totalWords + " 词 / " + var5.chapters.size() + " 组。\n下一局会预选这些词组并启用急速刷词。爬塔答题后，刷词页面会同步已刷进度。",
+            "已加入当前局词表，共 " + var5.totalWords + " 词 / " + var5.chapters.size() + " 组。\n后续题目会立即使用这些词组，爬塔答题后，刷词页面会同步已刷进度。",
             Patch022.action(this, "leaveBatchSelection")
          );
       } catch (Exception var7) {
          VocabularySpire.log("schedule tower batch", var7);
-         this.screeningFeedback = "未能安排下一局，原进度已保留。" + var7.getMessage();
+         this.screeningFeedback = "未能加入当前局，原进度已保留。" + var7.getMessage();
       }
    }
 
@@ -2926,6 +3358,8 @@ public final class Overlay {
       try {
          var1 = this.screeningBatch.saveWordbook(this.storage, this.catalog);
          this.acceptCatalog(var1.catalog);
+         int partIndex = this.catalog.findPart(CoursePart.fingerprint(var1.book.chapters));
+         if (partIndex >= 0) this.includeExistingPartInCurrentRun(this.catalog.parts.get(partIndex));
       } catch (IllegalArgumentException | SecurityException | IOException var4) {
          this.screeningFeedback = "导入失败，刷词进度已保留。" + var4.getMessage();
          return;
@@ -2940,7 +3374,8 @@ public final class Overlay {
          }
       }
 
-      this.screeningFeedback = "已导入游戏词表 · " + var1.book.totalWords + " 词 · " + var1.book.chapters.size() + " 组";
+      this.screeningFeedback = "已导入游戏词表 · " + var1.book.totalWords + " 词 · " + var1.book.chapters.size() + " 组"
+         + (this.lastImportAppliedToRun ? " · 已加入本局" : "");
       this.change(Overlay.Mode.SCREEN_COMPLETE);
    }
 
@@ -3058,17 +3493,59 @@ public final class Overlay {
             var5 = this.catalog.findPart(CoursePart.fingerprint(var1.chapters));
          }
 
-         this.showMessage("这份词表已在第" + (var5 + 1) + "部分，未重复添加。", () -> this.change(var3));
+         if (var5 >= 0) this.includeExistingPartInCurrentRun(this.catalog.parts.get(var5));
+         this.showMessage(
+            "这份词表已在第" + (var5 + 1) + "部分。" + (this.lastImportAppliedToRun ? "本局已包含该词组，后续查词即可学习。" : "未重复添加。"),
+            () -> this.change(var3)
+         );
       } else {
          this.applyCourse(var4);
          this.selectedPart = var4.parts.size() - 1;
          this.partPage = this.selectedPart / 6;
          this.chapterPage = this.wordPage = 0;
          this.showMessage(
-            "已添加第" + var4.parts.size() + "部分：" + var1.chapters.size() + "章，" + var1.totalWords + "词。\n合计" + var4.chapters.size() + "章。\n" + this.courseStatus(),
+             "已添加第" + var4.parts.size() + "部分：" + var1.chapters.size() + "章，" + var1.totalWords + "词。\n合计" + var4.chapters.size() + "章。"
+                + (this.lastImportAppliedToRun ? "\n新章节已加入本局，后续查词即可学习。" : "") + "\n" + this.courseStatus(),
             () -> this.change(var3)
          );
       }
+   }
+
+   private void includeExistingPartInCurrentRun(CoursePart part) {
+      this.lastImportAppliedToRun = false;
+      if (part == null || this.scope == null) return;
+      Set<String> missing = new HashSet<String>();
+      Set<String> updatedScope = new HashSet<String>(this.scope);
+      for (Chapter chapter : part.chapters) {
+         updatedScope.add(chapter.id);
+         if (!this.scope.contains(chapter.id)) missing.add(chapter.id);
+      }
+      if (missing.isEmpty()) {
+         this.lastImportAppliedToRun = true;
+         return;
+      }
+      boolean extended = this.session.extendCourse(this.catalog.selected(updatedScope));
+      if (!extended) {
+         ArrayList<Chapter> appended = new ArrayList<Chapter>();
+         for (Chapter chapter : part.chapters) if (missing.contains(chapter.id)) appended.add(chapter);
+         String fingerprint = CoursePart.fingerprint(appended);
+         String id = Chapter.hash("current-run-import:" + part.id + ":" + fingerprint);
+         HashSet<String> partIds = new HashSet<String>();
+         for (CoursePart existingPart : this.session.course.parts) partIds.add(existingPart.id);
+         int collision = 0;
+         while (partIds.contains(id)) id = Chapter.hash("current-run-import:" + part.id + ":" + fingerprint + ":" + (++collision));
+         ArrayList<CoursePart> ordered = new ArrayList<CoursePart>(this.session.course.parts);
+         ordered.add(new CoursePart(id, part.name, fingerprint, true, appended));
+         Course extendedCourse = Course.fromParts(ordered, this.session.course.legacyFingerprint);
+         extended = this.session.extendCourse(extendedCourse);
+      }
+      if (!extended) {
+         this.notice = "词表已保存；本局章节进度暂未刷新。";
+         return;
+      }
+      this.scope = updatedScope;
+      this.lastImportAppliedToRun = this.journey == null || this.journey.includeChapters(missing);
+      if (!this.lastImportAppliedToRun) this.notice = "词表已保存，但本局选词同步未完成；请先处理存档提示。";
    }
 
    private void applyCourse(Course var1) throws IOException {
@@ -3077,6 +3554,8 @@ public final class Overlay {
    }
 
    private void acceptCatalog(Course var1) {
+      Course previous = this.catalog;
+      this.lastImportAppliedToRun = false;
       this.catalog = var1;
       if (this.scope == null) {
          this.session = new MasterySession(this.catalog, this.progress, new Random());
@@ -3087,6 +3566,24 @@ public final class Overlay {
          this.completedReviews.clear();
          if (this.journey != null) {
             this.journey.courseChanged();
+         }
+      } else {
+         Set<String> existing = new HashSet<String>();
+         Set<String> added = new HashSet<String>();
+         for (Chapter chapter : previous.chapters) existing.add(chapter.id);
+         for (Chapter chapter : var1.chapters) if (!existing.contains(chapter.id)) added.add(chapter.id);
+         if (!added.isEmpty()) {
+            Set<String> updatedScope = new HashSet<String>(this.scope);
+            updatedScope.addAll(added);
+            if (this.session.extendCourse(var1.selected(updatedScope))) {
+               this.scope = updatedScope;
+               this.lastImportAppliedToRun = this.journey == null || this.journey.includeChapters(added);
+               if (!this.lastImportAppliedToRun) {
+                  this.notice = "新词已保存，但本局选词同步未完成；请先处理存档提示。";
+               }
+            } else {
+               this.notice = "新词已保存；本局章节进度暂未刷新。";
+            }
          }
       }
    }
@@ -3152,6 +3649,7 @@ public final class Overlay {
    private void showMessage(String var1, Runnable var2) {
       this.reviewCompletionPrompt = false;
       this.message = var1;
+      this.messageTitle = "学习提示";
       this.messagePage = 0;
       this.messageAction = var2;
       this.change(Overlay.Mode.MESSAGE);
@@ -3281,18 +3779,30 @@ public final class Overlay {
       }
    }
 
-   private void ruleNumber(String var1, int var2, float var3, int var4, int var5, IntConsumer var6) {
-      this.button("－", -500.0F, var3, 90.0F, 50.0F, () -> {
-         var6.accept(Math.max(var4, var2 - 1));
+   private void ruleCardNumber(float panelLeft, int value, float rowY, int minimum, int maximum, IntConsumer setter) {
+      this.button("-", panelLeft, rowY, 46.0F, 44.0F, () -> {
+         setter.accept(Math.max(minimum, value - 1));
          this.saveRules();
-      }).enabled = var2 > var4;
-      Overlay.Button var7 = this.button(var1 + "：" + var2, -395.0F, var3, 790.0F, 50.0F, () -> {});
-      var7.value = true;
-      var7.enabled = false;
-      this.button("＋", 410.0F, var3, 90.0F, 50.0F, () -> {
-         var6.accept(Math.min(var5, var2 + 1));
+      }).enabled = value > minimum;
+      Overlay.Button display = this.button(Integer.toString(value), panelLeft + 50.0F, rowY, 82.0F, 44.0F, () -> {});
+      display.value = true;
+      display.enabled = false;
+      this.button("＋", panelLeft + 138.0F, rowY, 46.0F, 44.0F, () -> {
+         setter.accept(Math.min(maximum, value + 1));
          this.saveRules();
-      }).enabled = var2 < var5;
+      }).enabled = value < maximum;
+   }
+
+   private float rulesContentWidth() {
+      return 1200.0F;
+   }
+
+   private float rulesFrameWidth() {
+      return RULES_FRAME_WIDTH;
+   }
+
+   private float rulesFrameHeight() {
+      return RULES_FRAME_HEIGHT;
    }
 
    private void changeExamInitial(int var1) {
@@ -3720,16 +4230,20 @@ public final class Overlay {
                   this.drawOpeningScene025(var1);
                } else if (this.mode == Overlay.Mode.GUIDE) {
                   this.panel(var1, -870.0F, -500.0F, 1740.0F, 1000.0F);
+                } else if (this.mode == Overlay.Mode.RULES) {
+                   float frameWidth = this.rulesFrameWidth();
+                   float frameHeight = this.rulesFrameHeight();
+                   this.panel(var1, -frameWidth / 2.0F, -frameHeight / 2.0F, frameWidth, frameHeight);
                } else {
                   this.panel(var1, var17, var18, var19, var20);
                   Object var217 = null;
                }
 
-               if (var9) {
-                  this.questionTitle(var1, 402.0F);
+                if (var9) {
+                   this.questionTitle(var1, 402.0F);
                } else {
                   String var262 = this.screenTitle();
-                  var10003 = var8 ? 185 : (var11 ? 412 : 365);
+                  var10003 = var8 ? 185 : (var11 ? 412 : (this.mode == Overlay.Mode.RULES ? RULES_TITLE_Y : 365));
                   Color var22 = this.palette.HEADING;
                   float var135 = 1.28F;
                   var20 = 45.0F;
@@ -3766,7 +4280,9 @@ public final class Overlay {
                      && (this.mode != Overlay.Mode.CHALLENGE || this.challenge == null || this.challenge.error() != null || !this.challenge.opening())
                   || !(var19 <= 73.0F * this.scale)
                   || !(var20 <= 3.0F * this.scale)) {
-                  this.rect(var1, var17, var18, var19, var20, var21);
+                  if (this.mode != Overlay.Mode.RULES) {
+                     this.rect(var1, var17, var18, var19, var20, var21);
+                  }
                   Object var220 = null;
                }
 
@@ -3981,28 +4497,7 @@ public final class Overlay {
          } else if (this.mode == Overlay.Mode.EXAM_SETTINGS) {
             this.examSettingsText(var1);
          } else if (this.mode == Overlay.Mode.RULES) {
-            String var272 = this.storage.warning.isEmpty() ? "低错通关奖励与错误惩罚独立计算 · 修改后自动保存" : this.storage.warning;
-            Color var168 = this.storage.warning.isEmpty() ? this.palette.MUTED : this.palette.ROSE;
-            float var148 = 0.7F;
-            float var126 = 24.0F;
-            float var103 = 1000.0F;
-            float var79 = -245.0F;
-            String var56 = var272;
-            boolean var188 = this.mode == Overlay.Mode.CHALLENGE && this.challenge != null && this.challenge.error() == null && this.challenge.opening();
-            if (this.mode != Overlay.Mode.GUIDE && !var188 || !var56.equals(this.screenTitle())) {
-               if (this.mode == Overlay.Mode.DEATH_CHECK
-                  && this.journey != null
-                  && this.journey.error() == null
-                  && this.journey.death() != null
-                  && "CHOICE".equals(this.journey.death().stage)) {
-                  var168 = this.palette.ON_COVER;
-               }
-
-               String var208 = var56.replace("确认后会清除本批的答题进度与错词。\n下次可以从本批起点重新选择词数。", "取消本批后，已刷记录仍会保留。\n下次将从未刷的单词继续，可在完成页重新开始一轮。");
-               this.fitLabel(var1, var208, var79, var103, var126, var148, var168);
-               Object var243 = null;
-               var243 = null;
-            }
+            this.drawRulesSummary(var1);
          } else if (this.mode == Overlay.Mode.REPORT) {
             Color var165 = this.palette.HEADING;
             float var145 = 1.2F;
@@ -4346,6 +4841,10 @@ public final class Overlay {
                   boolean var88 = var40 == this.pressed;
                   if (var41.guideTile025) {
                      this.drawGuideTile025(var1, var41, var88);
+                  } else if (var41.fontPreview025 != null) {
+                     this.drawEnglishFontPreview(var1, var41, var88);
+                  } else if (var41.realmCard025 != null) {
+                     this.drawRealmCard(var1, var41, var88);
                   } else if (var41.openingOption025) {
                      this.drawOpeningOption025(var1, var41, var88);
                   } else if (var41.subtitle024 != null) {
@@ -4357,6 +4856,7 @@ public final class Overlay {
                }
             }
          }
+      this.drawPlayGuideFloat(var1);
       } finally {
          this.font = var2;
          this.unscaledCapHeight = var3;
@@ -4424,9 +4924,22 @@ public final class Overlay {
          }
       }
 
-      BitmapFont var4 = this.overlayFonts.at(var1, var2);
-      if (var4 != this.baseFont || this.overlayFonts.generated(this.font)) {
+      BitmapFont var4 = this.overlayFonts.at(var1, var2, "SYSTEM");
+      if (var4 != this.font) {
          this.font = var4;
+         this.unscaledCapHeight = Math.max(1.0F, this.font.getCapHeight() / this.font.getData().scaleY);
+      }
+   }
+
+   private void selectEnglishFont(float size) {
+      float effectiveScale = this.scale;
+      if (Gdx.graphics != null) {
+         float viewportScale = Math.min(Gdx.graphics.getBackBufferWidth() / this.width, Gdx.graphics.getBackBufferHeight() / this.height);
+         if (viewportScale > 0.0F) effectiveScale *= viewportScale;
+      }
+      BitmapFont selected = this.overlayFonts.at(size, effectiveScale, this.storage.englishTestFont);
+      if (selected != this.font) {
+         this.font = selected;
          this.unscaledCapHeight = Math.max(1.0F, this.font.getCapHeight() / this.font.getData().scaleY);
       }
    }
@@ -4485,7 +4998,7 @@ public final class Overlay {
             case BROWSER:
                return "导入词表";
             case MESSAGE:
-               return "学习提示";
+               return this.messageTitle;
             case PARTS:
                return "词表管理";
             case PART_REMOVE:
@@ -4739,18 +5252,19 @@ public final class Overlay {
             var1,
             "已掌握 " + var3 + "/" + this.course().totalWords + " 词" + var4,
             var2,
-            this.height / 2.0F - 199.0F * this.scale,
+            this.height / 2.0F + 235.0F * this.scale,
             1048.0F * this.scale,
             0.95F,
             this.palette.HEADING,
             8
          );
-         this.buttonText(var1, this.courseStatus(), var2, this.height / 2.0F - 249.0F * this.scale, 1048.0F * this.scale, 0.84F, this.palette.MUTED, 8);
+         this.buttonText(var1, this.courseStatus(), var2, this.height / 2.0F + 194.0F * this.scale, 1048.0F * this.scale, 0.84F, this.palette.MUTED, 8);
          float var5 = (float)var3 / Math.max(1, this.course().totalWords);
-         this.rect(var1, var2, this.height / 2.0F - 280.0F * this.scale, 1048.0F * this.scale, 3.0F * this.scale, this.palette.LINE);
+         this.rect(var1, var2, this.height / 2.0F + 170.0F * this.scale, 1048.0F * this.scale, 3.0F * this.scale, this.palette.LINE);
          if (var5 > 0.0F) {
-            this.rect(var1, var2, this.height / 2.0F - 280.0F * this.scale, 1048.0F * this.scale * var5, 3.0F * this.scale, this.palette.LEAF);
+            this.rect(var1, var2, this.height / 2.0F + 170.0F * this.scale, 1048.0F * this.scale * var5, 3.0F * this.scale, this.palette.LEAF);
          }
+         this.drawEnglishFontPreview(var1);
       }
 
       String var6 = this.storage.warning.isEmpty() ? this.notice : this.storage.warning;
@@ -4766,12 +5280,65 @@ public final class Overlay {
          var1,
          var6,
          var2,
-         this.height / 2.0F - (this.mode == Overlay.Mode.SETTINGS ? 340 : 285) * this.scale,
+         this.height / 2.0F - (this.mode == Overlay.Mode.SETTINGS ? 418 : 285) * this.scale,
          1048.0F * this.scale,
          0.8F,
          this.storage.warning.isEmpty() ? this.palette.MUTED : this.palette.ROSE,
          8
       );
+   }
+
+   private void drawEnglishFontPreview(SpriteBatch batch) {
+      float y = this.height / 2.0F - 286.0F * this.scale;
+      this.centered(batch, "英文字体预览 · 点击字体卡片切换", this.width / 2.0F - 375.0F * this.scale, y,
+         860.0F * this.scale, 0.68F, this.palette.MUTED);
+   }
+
+   private void drawEnglishFontPreview(SpriteBatch batch, Overlay.Button button, boolean pressed) {
+      float s = this.scale;
+      Color edge = button.selected ? this.palette.LEAF : this.palette.EDGE;
+      this.rounded(batch, button.x, button.y, button.w, button.h, 10.0F * s, edge);
+      this.rounded(batch, button.x + 2.0F * s, button.y + 2.0F * s, button.w - 4.0F * s, button.h - 4.0F * s,
+         8.0F * s, pressed ? this.palette.PALE : this.palette.INSET);
+      String face = button.fontPreview025;
+      this.centered(batch, OverlayFonts.label(face).split(" · ")[0], button.x + 8.0F * s, button.y + button.h - 15.0F * s,
+         button.w - 16.0F * s, 0.62F, button.selected ? this.palette.HEADING : this.palette.MUTED);
+      this.drawEnglishSample(batch, face, "strategy", button);
+   }
+
+   private void drawEnglishSample(SpriteBatch batch, String face, String text, Overlay.Button button) {
+      BitmapFont oldFont = this.font;
+      float oldCap = this.unscaledCapHeight;
+      float effectiveScale = this.scale;
+      if (Gdx.graphics != null) {
+         float viewportScale = Math.min(Gdx.graphics.getBackBufferWidth() / this.width, Gdx.graphics.getBackBufferHeight() / this.height);
+         if (viewportScale > 0.0F) effectiveScale *= viewportScale;
+      }
+      BitmapFont selected = this.overlayFonts.at(26.0F, effectiveScale, face);
+      float selectedOldX = selected.getData().scaleX;
+      float selectedOldY = selected.getData().scaleY;
+      Color selectedOldColor = new Color(selected.getColor());
+      try {
+         this.font = selected;
+         this.unscaledCapHeight = Math.max(1.0F, selected.getCapHeight() / selected.getData().scaleY);
+         selected.getData().setScale(26.0F * this.scale / this.unscaledCapHeight * 0.9F);
+         selected.setColor(this.palette.TEXT);
+         GlyphLayout sample = new GlyphLayout(selected, text);
+         float availableWidth = Math.max(1.0F, button.w - 24.0F * this.scale);
+         if (sample.width > availableWidth) {
+            float fit = availableWidth / sample.width;
+            selected.getData().setScale(selected.getData().scaleX * fit, selected.getData().scaleY * fit);
+            sample.setText(selected, text);
+         }
+          float baseline = button.y + button.h * 0.52F;
+         float x = button.x + (button.w - sample.width) / 2.0F;
+         selected.draw(batch, sample, x, baseline);
+      } finally {
+         selected.getData().setScale(selectedOldX, selectedOldY);
+         selected.setColor(selectedOldColor);
+         this.font = oldFont;
+         this.unscaledCapHeight = oldCap;
+      }
    }
 
    private void examSettingsText(SpriteBatch var1) {
@@ -4821,6 +5388,70 @@ public final class Overlay {
          0.7F,
          this.storage.warning.isEmpty() ? this.palette.MUTED : this.palette.ROSE
       );
+   }
+
+   private void drawRulesSummary(SpriteBatch batch) {
+      StudyHealthRules rules = this.storage.healthRules;
+      float s = this.scale;
+      float centerX = this.width / 2.0F;
+      float centerY = this.height / 2.0F + RULES_CONTENT_SHIFT * s;
+      float contentWidth = this.rulesContentWidth() * s;
+      float cardGap = 48.0F * s;
+      float cardH = 410.0F * s;
+      float cardW = (contentWidth - cardGap) / 2.0F;
+      float cardY = centerY - 110.0F * s;
+      float left = centerX - contentWidth / 2.0F;
+      float right = left + cardW + cardGap;
+      this.rounded(batch, left, cardY, cardW, cardH, 15.0F * s, this.palette.EDGE);
+      this.rounded(batch, left + 3.0F * s, cardY + 3.0F * s, cardW - 6.0F * s, cardH - 6.0F * s, 13.0F * s, this.palette.PAPER);
+      this.rounded(batch, right, cardY, cardW, cardH, 15.0F * s, this.palette.EDGE);
+      this.rounded(batch, right + 3.0F * s, cardY + 3.0F * s, cardW - 6.0F * s, cardH - 6.0F * s, 13.0F * s, this.palette.PAPER);
+      this.rect(batch, left + 5.0F * s, cardY + cardH - 48.0F * s, cardW - 10.0F * s, 42.0F * s, this.palette.PALE);
+      this.rect(batch, right + 5.0F * s, cardY + cardH - 48.0F * s, cardW - 10.0F * s, 42.0F * s, this.palette.PALE);
+      this.centered(batch, "答对奖励", left, centerY + 278.0F * s, cardW, 0.88F, this.palette.HEADING);
+      this.centered(batch, "答错代价", right, centerY + 278.0F * s, cardW, 0.88F, this.palette.HEADING);
+      this.buttonText(batch, "首次通过错误上限", left + 22.0F * s, centerY + 195.0F * s, 310.0F * s, 0.76F, this.palette.TEXT, 8);
+      this.buttonText(batch, "每几个达标词奖励一次", left + 22.0F * s, centerY + 115.0F * s, 310.0F * s, 0.76F, this.palette.TEXT, 8);
+      this.buttonText(batch, "每次增加最大生命", left + 22.0F * s, centerY + 35.0F * s, 310.0F * s, 0.76F, this.palette.TEXT, 8);
+      this.centered(batch, "急速模式答对一次计为达标；奖励只增加最大生命上限，不立即回血。",
+          left + 20.0F * s, centerY - 58.0F * s, cardW - 40.0F * s, 0.68F, this.palette.MUTED);
+      this.buttonText(batch, "错误统计", right + 18.0F * s, centerY + 195.0F * s, 122.0F * s, 0.76F, this.palette.TEXT, 8);
+      this.buttonText(batch, "扣除方式", right + 18.0F * s, centerY + 125.0F * s, 122.0F * s, 0.76F, this.palette.TEXT, 8);
+      this.buttonText(batch, rules.everyBlock ? "每满几次错误扣一次" : "从第几次错误开始扣",
+          right + 18.0F * s, centerY + 55.0F * s, 320.0F * s, 0.73F, this.palette.TEXT, 8);
+      this.buttonText(batch, rules.everyBlock ? "每次扣除最大生命" : "首次扣除 / 每次递增",
+          right + 18.0F * s, centerY - 25.0F * s, 320.0F * s, 0.73F, this.palette.TEXT, 8);
+      String penaltyNote = rules.everyBlock
+         ? "每满 " + rules.penaltyStart + " 次错误，扣 " + rules.penaltyHp + " 点最大生命上限。"
+         : "从第 " + rules.penaltyStart + " 次错误起递增，每次增加 " + rules.penaltyHp + " 点。";
+      this.centered(batch, penaltyNote, right + 18.0F * s, centerY - 62.0F * s, cardW - 36.0F * s, 0.68F, this.palette.MUTED);
+
+      float previewX = centerX - contentWidth / 2.0F;
+      float previewY = centerY - 410.0F * s;
+      float previewW = contentWidth;
+      float previewH = 270.0F * s;
+      this.rounded(batch, previewX, previewY, previewW, previewH, 14.0F * s, this.palette.EDGE);
+      this.rounded(batch, previewX + 3.0F * s, previewY + 3.0F * s, previewW - 6.0F * s, previewH - 6.0F * s, 12.0F * s, this.palette.PAPER);
+      this.buttonText(batch, "按当前设置预览：同一个词" + (rules.consecutive ? "连续" : "累计") + "答错",
+          previewX + 24.0F * s, centerY - 168.0F * s, previewW - 48.0F * s, 0.82F, this.palette.HEADING, 8);
+      this.buttonText(batch, "每格显示本次错误实际扣除的最大生命值",
+         previewX + 24.0F * s, centerY - 202.0F * s, previewW - 48.0F * s, 0.69F, this.palette.MUTED, 8);
+      float cellGap = 14.0F * s;
+      float cellWidth = (previewW - 48.0F * s - 7.0F * cellGap) / 8.0F;
+      for (int i = 0; i < 8; i++) {
+         int loss = rules.nextLoss(i);
+         float x = previewX + 24.0F * s + i * (cellWidth + cellGap);
+         float y = centerY - 310.0F * s;
+         this.rounded(batch, x, y, cellWidth, 78.0F * s, 10.0F * s, loss == 0 ? this.palette.INSET : this.palette.EDGE);
+         this.centered(batch, "第 " + (i + 1) + " 次", x + 2.0F * s, y + 57.0F * s, cellWidth - 4.0F * s, 0.67F, this.palette.MUTED);
+         this.centered(batch, loss == 0 ? "0" : "−" + loss, x + 2.0F * s, y + 22.0F * s, cellWidth - 4.0F * s, 0.88F,
+            loss == 0 ? this.palette.MINT : this.palette.ROSE);
+      }
+      String status = this.storage.warning.isEmpty()
+         ? "更改后自动保存 · 规则只影响新结算 · 仅改变最大生命上限"
+         : this.storage.warning;
+      this.centered(batch, status, previewX + 20.0F * s, centerY - 392.0F * s, previewW - 40.0F * s, 0.62F,
+         this.storage.warning.isEmpty() ? this.palette.MUTED : this.palette.ROSE);
    }
 
    private void panel(SpriteBatch var1, float var2, float var3, float var4, float var5) {
@@ -4953,7 +5584,7 @@ public final class Overlay {
    }
 
    private void english(SpriteBatch var1, String var2) {
-      this.selectFont(62.0F);
+      this.selectEnglishFont(62.0F);
       float var3 = 2.3846154F;
       float var4 = 26.0F * this.scale / this.unscaledCapHeight;
       GlyphLayout var5 = new GlyphLayout();
@@ -5098,7 +5729,7 @@ public final class Overlay {
          boolean var10 = var9 || var5 || var2.selected;
          boolean var11 = var2.settingRow && !var7;
          boolean var12 = var11 && this.journalSettings();
-         Color var13 = var3 ? this.palette.EDGE : (var6 ? this.palette.BRASS : (var10 ? this.palette.COVER : this.palette.LINE));
+         Color var13 = var3 ? this.palette.EDGE : (var2.selected ? this.palette.BRASS : (var6 ? this.palette.BRASS : (var10 ? this.palette.COVER : this.palette.LINE)));
          Color var14 = var10
             ? (var3 ? this.palette.LEAF : this.palette.COVER)
             : (var6 ? (var3 ? this.palette.INSET : this.palette.BLUSH) : (!var7 && !var3 ? this.palette.PALE : this.palette.INSET));
@@ -5106,7 +5737,7 @@ public final class Overlay {
          if (!var2.enabled && !var2.value) {
             var13 = this.palette.LINE;
             var14 = this.palette.PAPER;
-            var15 = this.palette.MUTED;
+            var15 = var4.equals("-") ? this.palette.TEXT : this.palette.MUTED;
          }
 
          if (!var2.value && !var12) {
@@ -5219,7 +5850,7 @@ public final class Overlay {
    private EnemyPressure.Snapshot actPressure(ActReview var1) {
       return var1.resultPressure != null
          ? var1.resultPressure
-         : new EnemyPressure.Snapshot(this.course(), this.journey.run.state().pressure, var1.act, 0, false);
+         : new EnemyPressure.Snapshot(this.course(), this.journey.run.state().pressure, var1.act, 0, false, EnemyPressure.scoreGuideEquipped());
    }
 
    private void actResultText(SpriteBatch var1, ActReview var2) {
@@ -5489,32 +6120,46 @@ public final class Overlay {
       this.buttons.clear();
 
       for (int var1 = 0; var1 < GuideContent025.TITLES.length; var1++) {
-         float var2 = GuideContent025.X[var1] == 0 ? -820.0F : -540.0F;
+         boolean special = var1 == GuideContent025.TITLES.length - 1;
+         float var2 = special ? -820.0F : (GuideContent025.X[var1] == 0 ? -820.0F : -540.0F);
          Overlay.Button var3 = this.button(
             GuideContent025.TITLES[var1],
             var2,
-            GuideContent025.Y[var1],
-            265.0F,
-            52.0F,
+            special ? -420.0F : GuideContent025.Y[var1],
+            special ? 545.0F : 265.0F,
+            special ? 62.0F : 52.0F,
             Patch022.action(this, "selectGuide025", new Class[]{int.class}, new Object[]{var1})
          );
          var3.guideTile025 = true;
          var3.guideActive025 = var1 == this.guidePage;
+         var3.guideSpecial025 = special;
       }
 
       String var4 = this.guideReturn == Overlay.Mode.DIFFICULTY ? "返回难度设置" : (this.guideReturn == Overlay.Mode.TRANSFER ? "返回导入与导出" : "返回学习设置");
-      this.button(var4, -250.0F, -470.0F, 500.0F, 64.0F, Patch022.action(this, "finishGuide"));
+      this.button(var4, -250.0F, -490.0F, 500.0F, 64.0F, Patch022.action(this, "finishGuide"));
+      if (this.guidePage == GuideContent025.TITLES.length - 1 && this.parchmentVisible) {
+         this.button("缩小为独立悬浮按钮", 280.0F, -435.0F, 270.0F, 54.0F, this::minimizePlayGuide);
+         this.button("关闭教学按钮", 560.0F, -435.0F, 215.0F, 54.0F, this::closePlayGuide);
+      }
    }
 
    private void selectGuide025(int var1) {
       if (var1 >= 0 && var1 < GuideContent025.TITLES.length) {
          this.guidePage = var1;
+         if (var1 == GuideContent025.TITLES.length - 1) {
+            this.parchmentVisible = true;
+            this.parchmentScroll = 0.0F;
+            this.storage.playGuideFloatVisible = true;
+            this.storage.save();
+         } else {
+            this.parchmentVisible = false;
+         }
       }
    }
 
    private void drawGuide025(SpriteBatch var1) {
       float var2 = this.scale;
-      this.rounded(var1, this.width / 2.0F - 850.0F * var2, this.height / 2.0F - 430.0F * var2, 600.0F * var2, 820.0F * var2, 18.0F * var2, this.palette.COVER);
+      this.rounded(var1, this.width / 2.0F - 850.0F * var2, this.height / 2.0F - 480.0F * var2, 600.0F * var2, 870.0F * var2, 18.0F * var2, this.palette.COVER);
       this.rounded(var1, this.width / 2.0F - 210.0F * var2, this.height / 2.0F - 385.0F * var2, 1030.0F * var2, 720.0F * var2, 18.0F * var2, this.palette.PALE);
       this.buttonText(var1, "功能引导", this.width / 2.0F - 650.0F * var2, this.height / 2.0F + 430.0F * var2, 1300.0F * var2, 1.34F, this.palette.HEADING, 1);
       this.centered(var1, "点击左侧关键词，直接查看对应玩法", this.width / 2.0F - 600.0F * var2, this.height / 2.0F + 390.0F * var2, 1200.0F * var2, 0.78F, this.palette.MUTED);
@@ -5533,6 +6178,11 @@ public final class Overlay {
       }
 
       int var4 = Math.max(0, Math.min(GuideContent025.TITLES.length - 1, this.guidePage));
+      if (var4 == GuideContent025.TITLES.length - 1) {
+         if (this.parchmentVisible) this.drawParchment025(var1, var2);
+         else this.drawClosedParchment025(var1, var2);
+         return;
+      }
       this.buttonText(
          var1,
          GuideContent025.TITLES[var4],
@@ -5559,8 +6209,8 @@ public final class Overlay {
 
    private void drawGuideTile025(SpriteBatch var1, Overlay.Button var2, boolean var3) {
       boolean var4 = var2.guideActive025;
-      Color var5 = !var4 && !var3 ? this.palette.LINE : this.palette.BRASS;
-      Color var6 = var4 ? this.palette.COVER : (var3 ? this.palette.INSET : this.palette.PALE);
+      Color var5 = var2.guideSpecial025 ? this.palette.BRASS : (!var4 && !var3 ? this.palette.LINE : this.palette.BRASS);
+      Color var6 = var2.guideSpecial025 ? (var4 ? this.palette.LEAF : this.palette.INSET) : (var4 ? this.palette.COVER : (var3 ? this.palette.INSET : this.palette.PALE));
       if (var4) {
          float padding = 4.0F * this.scale;
          this.rounded(var1, var2.x - padding, var2.y - 6.0F * this.scale,
@@ -5589,8 +6239,72 @@ public final class Overlay {
          var2.y + var2.h / 2.0F,
          var2.w - 28.0F * this.scale,
          0.88F,
-         var4 ? this.palette.ON_COVER : this.palette.TEXT
+         var2.guideSpecial025 ? (var4 ? this.palette.ON_COVER : this.palette.HEADING) : (var4 ? this.palette.ON_COVER : this.palette.TEXT)
       );
+   }
+
+   private void drawParchment025(SpriteBatch batch, float scale) {
+      float left = this.width / 2.0F - 180.0F * scale;
+      float textWidth = 950.0F * scale;
+      this.centered(batch, "游玩方式一览", left, this.height / 2.0F + 300.0F * scale, textWidth, 1.16F, this.palette.HEADING);
+      this.rect(batch, left, this.height / 2.0F + 268.0F * scale, textWidth, 2.0F * scale, this.palette.LINE);
+      List<String> lines = this.parchmentLines();
+      float bodyScale = this.parchmentTextScale(lines, textWidth, scale);
+      float top = this.height / 2.0F + PARCHMENT_BODY_TOP * scale;
+      float bottom = this.height / 2.0F + PARCHMENT_BODY_BOTTOM * scale;
+      for (int lineIndex = 0; lineIndex < lines.size(); lineIndex++) {
+         float lineY = this.height / 2.0F + (238.0F - lineIndex * PARCHMENT_LINE_HEIGHT) * scale + this.parchmentScroll * scale;
+         String line = lines.get(lineIndex);
+         if (!line.isEmpty() && lineY > bottom + 8.0F * scale && lineY < top - 8.0F * scale) {
+            Color color = line.startsWith("一、") || line.startsWith("二、") || line.startsWith("三、") || line.startsWith("【")
+               ? this.palette.HEADING : this.palette.TEXT;
+            this.drawParchmentLine(batch, line, left, lineY, bodyScale, color);
+         }
+      }
+
+      float maxScroll = this.parchmentMaxScroll();
+      if (maxScroll > 0.0F) {
+         float trackX = left + textWidth + 10.0F * scale;
+         float trackHeight = top - bottom - 16.0F * scale;
+         float thumbHeight = Math.max(30.0F * scale, trackHeight * (top - bottom) / (top - bottom + maxScroll * scale));
+         float ratio = Math.max(0.0F, Math.min(1.0F, this.parchmentScroll / maxScroll));
+         float thumbY = top - 8.0F * scale - thumbHeight - ratio * (trackHeight - thumbHeight);
+         this.rect(batch, trackX, bottom + 8.0F * scale, 4.0F * scale, trackHeight, this.palette.LINE);
+         this.rounded(batch, trackX, thumbY, 4.0F * scale, thumbHeight, 2.0F * scale, this.palette.BRASS);
+      }
+   }
+
+   private float parchmentTextScale(List<String> lines, float maxWidth, float scale) {
+      this.selectFont(26.0F * PARCHMENT_TEXT_SCALE);
+      float baseScale = 26.0F * scale / this.unscaledCapHeight * PARCHMENT_TEXT_SCALE;
+      float widest = 0.0F;
+      GlyphLayout layout = new GlyphLayout();
+      for (String line : lines) {
+         if (line.isEmpty()) continue;
+         this.font.getData().setScale(baseScale);
+         layout.setText(this.font, line);
+         widest = Math.max(widest, layout.width);
+      }
+      return widest > maxWidth && widest > 0.0F
+         ? PARCHMENT_TEXT_SCALE * maxWidth / widest
+         : PARCHMENT_TEXT_SCALE;
+   }
+
+   private void drawParchmentLine(SpriteBatch batch, String line, float x, float y, float textScale, Color color) {
+      this.font.getData().setScale(26.0F * this.scale / this.unscaledCapHeight * textScale);
+      this.font.setColor(color);
+      GlyphLayout layout = new GlyphLayout(this.font, line);
+      this.font.draw(batch, layout, x, y + layout.height / 2.0F);
+   }
+
+   private void drawClosedParchment025(SpriteBatch batch, float scale) {
+      float left = this.width / 2.0F - 160.0F * scale;
+      this.centered(batch, "游玩方式已缩小为独立悬浮按钮", left + 460.0F * scale, this.height / 2.0F + 70.0F * scale,
+         920.0F * scale, 1.08F, this.palette.HEADING);
+      this.centered(batch, "点击“游玩步骤”可随时重新打开；关闭按钮后，可从左侧目录重新启用。",
+         left + 460.0F * scale, this.height / 2.0F + 22.0F * scale, 920.0F * scale, 0.78F, this.palette.MUTED);
+      this.centered(batch, "滚轮、拖动或触屏滑动可以上下查看完整内容。",
+         left + 460.0F * scale, this.height / 2.0F - 24.0F * scale, 920.0F * scale, 0.74F, this.palette.MUTED);
    }
 
    private void drawOpeningScene025(SpriteBatch var1) {
@@ -5617,7 +6331,8 @@ public final class Overlay {
          10.0F * var4,
          var3 ? new Color(0.1F, 0.15F, 0.21F, 0.94F) : new Color(0.035F, 0.052F, 0.075F, 0.91F)
       );
-      this.centered(var1, var2.label, var2.x + 22.0F * var4, var2.y + var2.h / 2.0F, var2.w - 44.0F * var4, 0.88F, new Color(0.94F, 0.95F, 0.97F, 1.0F));
+      this.centered(var1, var2.label, var2.x + 22.0F * var4, var2.y + var2.h * 0.66F, var2.w - 44.0F * var4, 0.82F, new Color(0.94F, 0.95F, 0.97F, 1.0F));
+      this.centered(var1, var2.subtitle024, var2.x + 22.0F * var4, var2.y + var2.h * 0.30F, var2.w - 44.0F * var4, 0.65F, new Color(0.91F, 0.82F, 0.58F, 1.0F));
    }
 
    void releaseScope022() {
@@ -5704,7 +6419,10 @@ public final class Overlay {
       String subtitle024;
       boolean guideTile025;
       boolean guideActive025;
+      boolean guideSpecial025;
       boolean openingOption025;
+      String fontPreview025;
+      AbstractCard realmCard025;
 
       Button(String var1, float var2, float var3, float var4, float var5, Runnable var6) {
          this.label = var1;

@@ -8,6 +8,7 @@ public final class Chapter {
     public final String id, name, sourceId;
     public final List<Word> words;
     private final List<String> keys;
+    private final Set<String> wordKeys;
 
     public Chapter(String id, String name, List<Word> words) {
         this(id, name, words, id);
@@ -21,10 +22,15 @@ public final class Chapter {
         List<String> identities = new ArrayList<String>();
         for (Word word : words) identities.add(id + "." + hash(word.english.trim().toLowerCase(Locale.ROOT) + "\u0000" + word.meaning.trim()));
         keys = Collections.unmodifiableList(identities);
+        wordKeys = new HashSet<>(identities);
     }
 
     public String wordKey(int index) {
         return keys.get(index);
+    }
+
+    boolean containsWord(String key) {
+        return wordKeys.contains(key);
     }
 
     public static String hash(String text) {

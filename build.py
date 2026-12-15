@@ -12,7 +12,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent
 RESOURCES = ROOT / "src/main/resources"
 SCENE_ART = {"lesson.jpg", "root10.jpg", "opening.jpg", "revival-choice.jpg"}
-TESTS = ("Regression022", "Compatibility022", "GuideUi025", "Revival024", "ScopeExport027", "NewRun028")
+TESTS = ("Regression022", "Compatibility022", "GuideUi025", "Revival024", "ScopeExport027", "NewRun028", "Regression029", "Regression030", "TriggerNoticeTests")
 
 
 def run(java, arguments, cwd=ROOT):
@@ -29,16 +29,19 @@ def compile_java(args, sources, destination, classpath):
 
 
 def copy_workshop_resources(source, output):
+    existing = set(output.namelist())
     with zipfile.ZipFile(source) as workshop:
         metadata = json.loads(workshop.read("ModTheSpire.json"))
-        if metadata.get("modid") != "VocabularySpire" or metadata.get("version") != "0.16.26":
-            raise ValueError("Expected a VocabularySpire 0.16.26 Workshop JAR")
+        if metadata.get("modid") != "VocabularySpire" or metadata.get("version") not in {"0.16.26", "0.16.29", "0.16.30", "0.16.31", "0.16.32", "0.16.33", "0.16.34", "0.16.35", "0.16.36", "0.16.37", "0.16.38", "0.16.39"}:
+            raise ValueError("Expected a VocabularySpire Workshop JAR")
         for name in sorted(set(workshop.namelist())):
             path = PurePosixPath(name)
-            if path.parent.as_posix() == "vocabularyspire/images" and path.name in SCENE_ART:
+            if name not in existing and path.parent.as_posix() == "vocabularyspire/images" and path.name in SCENE_ART:
                 output.writestr(name, workshop.read(name))
-            elif path.parts[:2] == ("vocabularyspire", "exams") and ".." not in path.parts and path.suffix in {".tsv", ".txt", ".md"}:
+                existing.add(name)
+            elif name not in existing and path.parts[:2] == ("vocabularyspire", "exams") and ".." not in path.parts and path.suffix in {".tsv", ".txt", ".md"}:
                 output.writestr(name, workshop.read(name))
+                existing.add(name)
 
 
 def package(classes, target, workshop_jar):
@@ -60,7 +63,7 @@ def verify(args, temporary, jar, dependencies):
     compile_java(args, ROOT / "src/compileOnly/java", signatures, dependencies)
     test_dependencies = [jar, signatures, *dependencies]
     compile_java(args, ROOT / "src/test/java", tests, test_dependencies)
-    runtime = os.pathsep.join(map(str, [tests, *test_dependencies, ROOT / "src/test/resources"]))
+    runtime = os.pathsep.join(map(str, [tests, *test_dependencies, ROOT / "src/test/resources", ROOT / "docs"]))
     for name in TESTS:
         print("Running " + name, flush=True)
         run(args.test_java or args.java, [
@@ -85,7 +88,7 @@ def main():
     args.ecj_jar = args.ecj_jar.resolve()
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    target = dist / "VocabularySpire-0.16.28-source-build.jar"
+    target = dist / "VocabularySpire-0.16.39.jar"
     with tempfile.TemporaryDirectory(prefix="vocabularyspire-", dir=dist) as draft:
         temporary = Path(draft)
         classes = temporary / "classes"

@@ -4,12 +4,18 @@ public class AbstractCard {
     public int baseDamage = -1, baseBlock = -1;
     public String cantUseMessage;
     public String name = "测试牌", cardID = "fixture", rawDescription = "";
+    public String color = "RED";
     public java.util.UUID uuid = java.util.UUID.randomUUID();
     public void initializeDescription() {}
     public void applyPowers() {}
     public boolean upgraded;
     public int timesUpgraded;
     public void upgrade() { upgraded = true; timesUpgraded++; }
+    public AbstractCard makeCopy() {
+        AbstractCard copy = new AbstractCard();
+        copy.name = name; copy.cardID = cardID; copy.color = color;
+        return copy;
+    }
     static {
         if (!Boolean.getBoolean("vocabularyspire.test.gameReady"))
             throw new IllegalStateException("AbstractCard initialized before game readiness");

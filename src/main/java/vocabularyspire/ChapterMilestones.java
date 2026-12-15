@@ -8,12 +8,22 @@ public final class ChapterMilestones {
         return completed(course, progress::mastered, chapters);
     }
     static boolean completed(Course course, Predicate<String> mastered, int chapters) {
-        if (chapters < 1 || course.chapters.size() < chapters) return false;
-        for (int i = 0; i < chapters; i++) {
-            Chapter chapter = course.chapters.get(i);
-            for (int w = 0; w < chapter.words.size(); w++) if (!mastered.test(chapter.wordKey(w))) return false;
+        return chapters > 0 && completedCount(course, mastered, chapters) >= chapters;
+    }
+
+    static int completedCount(Course course, Predicate<String> mastered, int limit) {
+        int complete = 0;
+        for (Chapter chapter : course.chapters) {
+            boolean allMastered = true;
+            for (int i = 0; i < chapter.words.size(); i++) {
+                if (!mastered.test(chapter.wordKey(i))) {
+                    allMastered = false;
+                    break;
+                }
+            }
+            if (allMastered && ++complete == limit) break;
         }
-        return true;
+        return complete;
     }
     private ChapterMilestones() {}
 }

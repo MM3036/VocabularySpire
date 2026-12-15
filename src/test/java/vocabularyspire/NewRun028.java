@@ -129,6 +129,7 @@ public final class NewRun028 {
             selected.add(chapter.id);
             journey.selectScope(selected);
             check(!ui.runMastered(known) && ui.progress().mastered(known), "history stays visible independently of game effects");
+            check(!run.state().completed(known, ui.progress()), "a historically completed word is still due for this run");
             check(journey.nextLoss(known) == 0, "cumulative error pricing also starts at zero");
             rooms.enter();
             rooms.start(2);

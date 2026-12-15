@@ -7,16 +7,33 @@ import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
+import com.megacrit.cardcrawl.rooms.AbstractRoom;
 
 final class EnemyPressure {
    private final Overlay ui;
    private final IdentityHashMap<Object, Integer> applied = new IdentityHashMap<>();
    private final Set<String> reported = new HashSet<>();
-   private Object room;
+   private AbstractRoom room;
    private EnemyPressure.Snapshot snapshot;
 
    EnemyPressure(Overlay var1) {
       this.ui = var1;
+   }
+
+   static boolean scoreGuideEquipped() {
+      try {
+         Class<?> dungeon = Class.forName("com.megacrit.cardcrawl.dungeons.AbstractDungeon");
+         Object player = dungeon.getField("player").get(null);
+         if (player == null) return false;
+         Object relics = player.getClass().getField("relics").get(player);
+         if (!(relics instanceof Iterable<?>)) return false;
+         for (Object relic : (Iterable<?>) relics) {
+            Object id = relic.getClass().getField("relicId").get(relic);
+            if (LessonRelic.GUIDE_ID.equals(String.valueOf(id))) return true;
+         }
+      } catch (LinkageError | Exception ignored) {
+      }
+      return false;
    }
 
    void reset() {
@@ -26,123 +43,78 @@ final class EnemyPressure {
       this.reported.clear();
    }
 
-   EnemyPressure.Snapshot snapshot() {
-      return this.snapshot;
+   static AbstractRoom activeRoom() {
+      try {
+         Class<?> game = Class.forName("com.megacrit.cardcrawl.core.CardCrawlGame");
+         Class<?> dungeon = Class.forName("com.megacrit.cardcrawl.dungeons.AbstractDungeon");
+         if (!"GAMEPLAY".equals(String.valueOf(game.getField("mode").get(null)))
+            || dungeon.getField("player").get(null) == null || dungeon.getMethod("getCurrMapNode").invoke(null) == null) return null;
+         Object current = dungeon.getMethod("getCurrRoom").invoke(null);
+         if (current instanceof AbstractRoom) {
+            AbstractRoom candidate = (AbstractRoom) current;
+            if (candidate.phase == AbstractRoom.RoomPhase.COMBAT && !candidate.isBattleOver) return candidate;
+         }
+      } catch (ReflectiveOperationException | LinkageError ignored) {
+         // The room may be missing during a run or screen transition.
+      }
+      return null;
    }
 
-   boolean start(Object var1) {
-      if (var1 == null) {
-         return false;
-      } else {
-         if (this.room != var1 || this.snapshot == null) {
-            this.room = var1;
-            JourneyRunSave.State var2 = this.ui.journey.run.state();
-            RoomChallenge var3 = var2.roomReview;
-            boolean var4 = false;
-            int var5 = 0;
-
-            try {
-               Class var6 = Class.forName("com.megacrit.cardcrawl.dungeons.AbstractDungeon");
-               var5 = var6.getField("actNum").getInt(null);
-               String var7 = var5 + ":" + var6.getField("floorNum").get(null);
-               var4 = this.ui.storage.rooms && var3 != null && var7.equals(var3.roomKey) && var3.finished();
-            } catch (Exception var11) {
-               this.report("battle identity", var11);
-            }
-
-            try {
-               Class var12 = Class.forName("com.megacrit.cardcrawl.dungeons.AbstractDungeon");
-               String var13 = var5 + ":" + var12.getField("floorNum").get(null);
-               if (var13.equals(var2.pressureBattle) && var2.battlePressure != null) {
-                  this.snapshot = var2.battlePressure;
-               } else {
-                  EnemyPressure.Snapshot var8 = new EnemyPressure.Snapshot(
-                     this.ui.course(), var2.pressure, var5, var4 ? var3.correct() : 0, var4 && var3.mistakes() == 0
-                  );
-                  JourneyRunSave.State var9 = this.ui.journey.run.copy();
-                  var9.pressureBattle = var13;
-                  var9.battlePressure = var8;
-                  this.ui.journey.run.commit(var9);
-                  this.snapshot = var8;
-               }
-            } catch (LinkageError | Exception var10) {
-               this.room = null;
-               this.snapshot = null;
-               this.ui.journey.uiFailure(var10);
-               return false;
-            }
-
-            this.applied.clear();
-            this.reported.clear();
-         }
-
-         this.applyToCurrentMonsters();
-         return true;
-      }
+   boolean tracks(AbstractRoom current) {
+      return current != null && this.room == current && this.snapshot != null;
    }
 
-   private boolean inTrackedCombat(Class<?> var1) throws ReflectiveOperationException {
-      Class var2 = Class.forName("com.megacrit.cardcrawl.core.CardCrawlGame");
-      if ("GAMEPLAY".equals(String.valueOf(var2.getField("mode").get(null)))
-         && var1.getField("player").get(null) != null
-         && var1.getMethod("getCurrMapNode").invoke(null) != null) {
-         Object var3;
-         try {
-            var3 = var1.getMethod("getCurrRoom").invoke(null);
-         } catch (InvocationTargetException var5) {
-            if (var5.getCause() instanceof NullPointerException) {
-               return false;
-            }
+   Snapshot snapshot() {
+      return this.tracks(activeRoom()) ? this.snapshot : null;
+   }
 
-            throw var5;
-         }
-
-         return var3 != null && var3 == this.room && "COMBAT".equals(String.valueOf(this.room.getClass().getField("phase").get(this.room)));
-      } else {
-         return false;
+   void start(AbstractRoom current) throws Exception {
+      if (this.tracks(current)) return;
+      JourneyRunSave.State state = this.ui.journey.run.state();
+      Class<?> dungeon = Class.forName("com.megacrit.cardcrawl.dungeons.AbstractDungeon");
+      int act = dungeon.getField("actNum").getInt(null);
+      String battleKey = act + ":" + dungeon.getField("floorNum").getInt(null);
+      Snapshot next = state.battlePressure;
+      if (!battleKey.equals(state.pressureBattle) || next == null) {
+         RoomChallenge review = state.roomReview;
+         boolean reviewed = this.ui.storage.rooms && review != null && battleKey.equals(review.roomKey) && review.finished();
+         int correct = reviewed ? review.correct() : 0;
+         next = new Snapshot(this.ui.course(), state.pressure, act, correct, reviewed && review.mistakes() == 0, scoreGuideEquipped());
+         JourneyRunSave.State update = this.ui.journey.run.copy();
+         update.pressureBattle = battleKey;
+         update.battlePressure = next;
+         this.ui.journey.run.commit(update);
       }
+      this.room = current;
+      this.snapshot = next;
+      this.applied.clear();
+      this.reported.clear();
+      if (next.atTwo > 0) this.ui.firstPressureNotice();
+      this.applyToCurrentMonsters();
    }
 
    void tick() {
-      if (this.snapshot != null) {
-         try {
-            Class var1 = Class.forName("com.megacrit.cardcrawl.dungeons.AbstractDungeon");
-            if (!this.inTrackedCombat(var1)) {
-               return;
-            }
-
-            this.applyToCurrentMonsters();
-         } catch (LinkageError | Exception var2) {
-            this.report("battle polling", var2);
-         }
+      if (this.room == null) return;
+      if (!this.tracks(activeRoom())) {
+         this.reset();
+         return;
       }
+      this.applyToCurrentMonsters();
    }
 
-   boolean cardLimitReached(Object var1) {
-      if (this.snapshot != null && this.snapshot.cardLimit > 0 && !this.ui.learningEnded()) {
-         try {
-            Class var2 = Class.forName("com.megacrit.cardcrawl.dungeons.AbstractDungeon");
-            if (!this.inTrackedCombat(var2)) {
-               return false;
-            } else {
-               Object var3 = var2.getField("actionManager").get(null);
-               if (var3 == null) {
-                  return false;
-               } else {
-                  Collection var4 = (Collection)var3.getClass().getField("cardsPlayedThisTurn").get(var3);
-                  if (var4.size() < this.snapshot.cardLimit) {
-                     return false;
-                  } else {
-                     var1.getClass().getField("cantUseMessage").set(var1, "第四幕挑战：本回合最多打出" + this.snapshot.cardLimit + "张牌");
-                     return true;
-                  }
-               }
-            }
-         } catch (LinkageError | Exception var5) {
-            this.report("turn card limit", var5);
-            return false;
-         }
-      } else {
+   boolean cardLimitReached(Object card) {
+      Snapshot current = this.snapshot();
+      if (current == null || current.cardLimit == 0 || this.ui.learningEnded()) return false;
+      try {
+         Class<?> dungeon = Class.forName("com.megacrit.cardcrawl.dungeons.AbstractDungeon");
+         Object actions = dungeon.getField("actionManager").get(null);
+         if (actions == null) return false;
+         Collection<?> played = (Collection<?>) actions.getClass().getField("cardsPlayedThisTurn").get(actions);
+         if (played.size() < current.cardLimit) return false;
+         card.getClass().getField("cantUseMessage").set(card, "第四幕挑战：本回合最多打出" + current.cardLimit + "张牌");
+         return true;
+      } catch (LinkageError | Exception error) {
+         this.report("turn card limit", error);
          return false;
       }
    }
@@ -224,6 +196,36 @@ final class EnemyPressure {
       throw new NoSuchMethodException(var0);
    }
 
+   static final class WordPressure {
+      final long total;
+      final int atTwo;
+      final int atThree;
+      final int atFour;
+
+      WordPressure(Course course, Map<String, Integer> pressure) {
+         long total = 0;
+         int two = 0;
+         int three = 0;
+         int four = 0;
+         for (Map.Entry<String, Integer> word : pressure.entrySet()) {
+            Integer misses = word.getValue();
+            if (misses == null || misses <= 0 || !course.containsWord(word.getKey())) continue;
+            total += misses;
+            if (misses >= 2) two++;
+            if (misses >= 3) three++;
+            if (misses >= 4) four++;
+         }
+         this.total = total;
+         this.atTwo = two;
+         this.atThree = three;
+         this.atFour = four;
+      }
+
+      int plated() { return Math.min(8, 2 * (this.atTwo / 6)); }
+      int metallicize() { return Math.min(8, 2 * (this.atThree / 6)); }
+      int strength() { return Math.min(2, this.atFour / 6); }
+   }
+
    static final class Snapshot {
       final int atTwo;
       final int atThree;
@@ -233,40 +235,49 @@ final class EnemyPressure {
       final int regeneration;
       final int strength;
       final int cardLimit;
+      // Older saved snapshots have act == 0 and already contain the final values.
+      final int act;
+      final int roomReduction;
+      final boolean perfectRoom;
+      final boolean scoreGuide;
 
-      Snapshot(Course var1, Map<String, Integer> var2, int var3, int var4, boolean var5) {
-         int var6 = 0;
-         int var7 = 0;
-         int var8 = 0;
+      Snapshot(Course course, Map<String, Integer> pressure, int act, int correct, boolean perfectRoom) {
+         this(course, pressure, act, correct, perfectRoom, false);
+      }
 
-         for (Chapter var9 : var1.chapters) {
-            for (int var11 = 0; var11 < var9.words.size(); var11++) {
-               Integer var12 = (Integer)var2.get(var9.wordKey(var11));
-               int var13 = var12 == null ? 0 : var12;
-               if (var13 >= 2) {
-                  var6++;
-               }
+      Snapshot(Course course, Map<String, Integer> pressure, int act, int correct, boolean perfectRoom, boolean scoreGuide) {
+         this(new WordPressure(course, pressure), act, correct, perfectRoom, scoreGuide);
+      }
 
-               if (var13 >= 3) {
-                  var7++;
-               }
+      Snapshot(WordPressure words, int act, int correct, boolean perfectRoom, boolean scoreGuide) {
+         this.atTwo = words.atTwo;
+         this.atThree = words.atThree;
+         this.atFour = words.atFour;
+         this.act = act;
+         this.roomReduction = correct / 5;
+         this.perfectRoom = perfectRoom;
+         this.scoreGuide = scoreGuide;
+         int base = baseLayers(act);
+         int reduction = this.roomReduction + (scoreGuide ? 1 : 0);
+         this.plated = Math.max(0, base + words.plated() - reduction);
+         this.metallicize = Math.max(0, base + words.metallicize() - reduction);
+         this.regeneration = Math.max(0, base - reduction);
+         this.strength = Math.max(0, baseStrength(act) + words.strength() - (perfectRoom ? 1 : 0));
+         this.cardLimit = act == 4 ? 5 + this.roomReduction : 0;
+      }
 
-               if (var13 >= 4) {
-                  var8++;
-               }
-            }
+      static int baseLayers(int act) {
+         switch (act) {
+            case 1: return 2;
+            case 2: return 4;
+            case 3: return 5;
+            case 4: return 6;
+            default: return 0;
          }
+      }
 
-         this.atTwo = var6;
-         this.atThree = var7;
-         this.atFour = var8;
-         int var14 = var3 == 1 ? 2 : (var3 == 2 ? 4 : (var3 == 3 ? 5 : (var3 == 4 ? 6 : 0)));
-         int var15 = var4 / 5;
-         this.plated = Math.max(0, var14 + Math.min(8, 2 * (var6 / 6)) - var15);
-         this.metallicize = Math.max(0, var14 + Math.min(8, 2 * (var7 / 6)) - var15);
-         this.regeneration = Math.max(0, var14 - var15);
-         this.strength = Math.max(0, (var3 != 3 && var3 != 4 ? 0 : 1) + Math.min(2, var8 / 6) - (var5 ? 1 : 0));
-         this.cardLimit = var3 == 4 ? 5 + var15 : 0;
+      static int baseStrength(int act) {
+         return act == 3 || act == 4 ? 1 : 0;
       }
    }
 }

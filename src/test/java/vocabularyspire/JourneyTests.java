@@ -73,10 +73,23 @@ public final class JourneyTests {
             check(game.awards.size()==5 && game.relics.size()==1, "four upgrades replace the starter, leaving one relic");
             ui.progress().answer(nine.chapters.get(0).wordKey(0),false); journey.afterGrade(); journey.tick();
             check(game.awards.size()==5 && game.relics.contains(MilestoneRelic.id(9)), "later miss does not downgrade or repeatedly award milestone");
+            Overlay laterUi = ui(root.resolve("later-chapter"), nine);
+            Game laterGame = new Game();
+            JourneyController laterJourney = new JourneyController(laterUi, new JourneyRunSave(), laterGame, new Random(4), true);
+            laterJourney.tick();
+            Chapter laterChapter = nine.chapters.get(4);
+            for (int w = 0; w < laterChapter.words.size(); w++) {
+                for (int i = 0; i < 3; i++) laterUi.progress().answer(laterChapter.wordKey(w), true);
+            }
+            laterUi.storage.saveProgress(laterUi.progress());
+            laterJourney.tick();
+            check(laterGame.learningRelicStage() == 1 && laterGame.relics.size() == 1,
+                "finishing the fifth chapter first earns the first-stage relic");
             Course eight=course(8,2); MasteryProgress all=new MasteryProgress(); master(all,eight,8);
             check(!ChapterMilestones.completed(eight,all,9), "eight chapters never unlock ninth-stage relic");
             all.answer(eight.chapters.get(0).wordKey(0),false);
-            check(!ChapterMilestones.completed(eight,all,3), "later completed chapters cannot substitute for first three");
+            check(ChapterMilestones.completed(eight,all,7) && !ChapterMilestones.completed(eight,all,8),
+                "mastered later chapters count even if an earlier chapter is incomplete");
 
             Overlay penalties=ui(root.resolve("penalties"),course(1,2)); Game penaltyGame=new Game();
             String key=penalties.course().chapters.get(0).wordKey(0), other=penalties.course().chapters.get(0).wordKey(1);

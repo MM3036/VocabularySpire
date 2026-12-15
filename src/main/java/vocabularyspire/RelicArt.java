@@ -15,6 +15,7 @@ final class RelicArt {
     static String symbol(String id) {
         if (RiverRelic.ID.equals(id)) return "river";
         if (RealmRelic.ID.equals(id)) return "realm";
+        if (StarEyeRelic.ID.equals(id)) return "star-eye";
         if (NotebookRelic.ID.equals(id)) return "notebook";
         if (StarterExamRelic.ID.equals(id)) return "before-exam";
         if (CET4ApprovalRelic.ID.equals(id)) return "approval";

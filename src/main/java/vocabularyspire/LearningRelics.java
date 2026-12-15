@@ -25,7 +25,7 @@ public final class LearningRelics {
         return new MilestoneRelic(stage);
     }
     public static String description(int stage) {
-        if (stage == 0) return "单词连续记住 #b3 次后掌握。首章全部掌握后进阶，并随章节完成保留累计效果。";
+        if (stage == 0) return "普通模式连续记住 #b3 次掌握一词，急速模式本轮答对即可。 NL 本局选词累计掌握 #b1 / #b3 / #b4 / #b6 / #b9 章时进阶。";
         if (stage != 1 && stage != 3 && stage != 4 && stage != 6 && stage != 9) return "";
         String effect = "战后可参加四级考试：抽奖成功使所选攻防 #b+1 ；记住不足 #b10 词且失败时 #r-1 。";
         if (stage >= 3) effect += " NL 每回合多抽 #b1 张牌，含首回合。";

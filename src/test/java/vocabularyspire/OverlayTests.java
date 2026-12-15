@@ -82,7 +82,19 @@ public final class OverlayTests {
         Method m = Overlay.class.getDeclaredMethod("importFile", java.io.File.class); m.setAccessible(true); m.invoke(ui, file.toFile()); idle();
     }
     private static void remember() { click(960, 335); click(1180, 335); }
-    static void use(Overlay value) { ui = value; down = tapped = false; backPressed = false; idle(); }
+    static void use(Overlay overlay) {
+        ui = overlay; down = tapped = false; backPressed = false;
+        Gdx.input = proxy(Input.class, (p, m, a) -> {
+            if (m.getName().equals("isButtonPressed")) return down;
+            if (m.getName().equals("isTouched")) return down && !leftOnly;
+            if (m.getName().equals("justTouched")) return tapped;
+            if (m.getName().equals("getX")) return x;
+            if (m.getName().equals("getY")) return y;
+            if (m.getName().equals("isKeyJustPressed")) return backPressed;
+            return value(m.getReturnType());
+        });
+        idle();
+    }
     static void back() { backPressed = true; idle(); backPressed = false; }
 
     public static int run() throws Exception {

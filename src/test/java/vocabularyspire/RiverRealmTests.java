@@ -1,6 +1,7 @@
 package vocabularyspire;
 
 import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
+import com.megacrit.cardcrawl.cards.AbstractCard;
 import com.megacrit.cardcrawl.rooms.*;
 import com.megacrit.cardcrawl.relics.AbstractRelic;
 import com.megacrit.cardcrawl.actions.common.ApplyPowerAction;
@@ -16,6 +17,7 @@ public final class RiverRealmTests {
     private static void check(boolean ok,String why){if(!ok)throw new AssertionError(why);checks++;}
     static final class Game implements RiverRealmGame {
         final JourneyTests.Game common; boolean campfire,failDex,failRiver; int counter,dex,applications,riverGrants,realmGrants;
+        final List<AbstractCard> realmPool=new ArrayList<AbstractCard>(),hand=new ArrayList<AbstractCard>();
         Game(JourneyTests.Game common){this.common=common;}
         public Object player(){return common.player;}
         public String battleKey(){return common.battle;}
@@ -24,6 +26,8 @@ public final class RiverRealmTests {
         public void realm(){if(common.relics.add(RealmRelic.ID))realmGrants++;}
         public void dexterity(int amount)throws IOException{if(failDex)throw new IOException("fixture queue failure");dex+=amount;applications++;}
         public boolean finalCampfire(){return campfire;}
+        public List<AbstractCard> realmCards(){return realmPool;}
+        public void addRealmCard(AbstractCard card){hand.add(card);}
     }
     static final class Fixture {
         final Storage storage; final Course course; final Overlay ui;
@@ -158,10 +162,14 @@ public final class RiverRealmTests {
         Fixture f=new Fixture(root.resolve("realm"),17,1,13);f.game.campfire=false;check(!f.river.enterRealm(),"not available outside final campfire");f.game.campfire=true;
         check(f.river.enterRealm()&&!f.river.river().realm,"entry available before meeting reward gate");
         check(NotebookTests.mode(f.ui).equals("REALM")&&f.river.ownsFlow(),"realm overlay freezes gameplay");
-        OverlayTests.use(f.ui);OverlayTests.back();check(!f.river.ownsFlow(),"BACK returns to the same campfire");
+        OverlayTests.use(f.ui);OverlayTests.back();check(!f.river.ownsFlow(),"BACK returns to the same campfire (mode="+NotebookTests.mode(f.ui)+", realmOpen="+f.river.inRealm()+", ownsFlow="+f.river.ownsFlow()+")");
         JourneyTests.master(f.ui.progress(),f.course,15);f.river.tick();f.river.enterRealm();check(!f.river.river().realm,"fifteen completed groups insufficient");f.river.leaveRealm();
         JourneyTests.master(f.ui.progress(),f.course,16);f.river.tick();f.common.relics.remove(RiverRelic.ID);
+        for(int i=0;i<50;i++){AbstractCard card=new AbstractCard();card.cardID="realm-"+i;card.name="随机牌"+i;f.game.realmPool.add(card);}
         check(f.river.enterRealm(),"realm reentry accepted");f.river.tick();check(f.river.river().realm&&f.game.realmGrants==1,"saved owned river restores actual inventory before realm award");
+        check(f.river.realmCards().size()==50,"realm offers fifty random career cards");
+        AbstractCard selected=f.river.realmCards().get(17);f.river.chooseRealmCard(17);
+        check(f.game.hand.size()==1&&f.game.hand.get(0)==selected&&f.river.realmCards().isEmpty(),"choice adds one card to hand and closes card selection");
         f.river.leaveRealm();f.river.enterRealm();f.river.tick();check(f.game.realmGrants==1,"realm reentry never awards duplicates");f.river.leaveRealm();
         JourneyRunSave.State next=f.run.copy();RiverState.of(next).owned=false;RiverState.of(next).realm=false;f.run.commit(next);f.river.tick();f.river.enterRealm();check(!f.river.river().realm,"sixteen groups without river cannot obtain realm");f.river.leaveRealm();
         // Real reflection adapter / separate inventory slots / player Ritual constructor.

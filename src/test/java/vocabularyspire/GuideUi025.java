@@ -84,7 +84,7 @@ public final class GuideUi025 {
 
     public static void main(String[] args)throws Exception {
         Regression022.init();
-        check(GuideContent025.TITLES.length==14&&GuideContent025.BODIES.length==14&&GuideContent025.TIPS.length==14,"all directory entries have matching descriptions");
+        check(GuideContent025.TITLES.length==15&&GuideContent025.BODIES.length==15&&GuideContent025.TIPS.length==15,"all directory entries have matching descriptions");
         viewport(false,1920,1080);returnContexts(false,1920,1080);
         viewport(false,1366,768);
         viewport(true,1280,720);returnContexts(true,1280,720);

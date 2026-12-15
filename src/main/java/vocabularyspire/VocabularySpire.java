@@ -49,8 +49,10 @@ public final class VocabularySpire
    private Field player;
    private Object lastRoom;
    private boolean roomHookFailed;
+   private boolean updateNoticeHookFailed;
    private boolean failed;
    private boolean approvalHookFailed;
+   private boolean starEyeDescriptionHookFailed;
    private final ApprovalRunSave approvalRun = new ApprovalRunSave();
    private final ExamRunSave examRun = new ExamRunSave();
    private ExamController exams;
@@ -62,9 +64,9 @@ public final class VocabularySpire
    private RoomStudyController rooms;
    private NotebookController notebook;
    private EnemyPressure enemyPressure;
+   private AbstractRoom pendingBattle;
    private RiverRealmController riverRealm;
    private boolean realmSelection;
-   private Object pendingBattle;
    private long scopeLoadGeneration;
 
    public static void initialize() throws Exception {
@@ -116,6 +118,7 @@ public final class VocabularySpire
             BaseMod.addRelic(new NotebookRelic(), RelicType.SHARED);
             BaseMod.addRelic(new RiverRelic(), RelicType.SHARED);
             BaseMod.addRelic(new RealmRelic(), RelicType.SHARED);
+            BaseMod.addRelic(new StarEyeRelic(), RelicType.SHARED);
 
             for (int var1 : ChapterMilestones.STAGES) {
                BaseMod.addRelic(new MilestoneRelic(var1), RelicType.SHARED);
@@ -167,9 +170,7 @@ public final class VocabularySpire
    @Override
    public void receivePostUpdate() {
       if (!this.failed) {
-         if (this.journey != null && this.journey.terminal()) {
-            this.pendingBattle = null;
-         } else {
+         if (this.journey == null || !this.journey.terminal()) {
             try {
                this.checkRoom();
             } catch (LinkageError | Exception var2) {
@@ -181,6 +182,8 @@ public final class VocabularySpire
                log("room hook disabled", var2);
             }
 
+            this.showUpdateNoticeIfNeeded();
+
             if (this.notebook != null) {
                this.notebook.tick();
             }
@@ -189,8 +192,42 @@ public final class VocabularySpire
                this.enemyPressure.tick();
             }
 
+            this.refreshStarEyeDescription();
+
             tryAwardApproval();
          }
+      }
+   }
+
+   private void refreshStarEyeDescription() {
+      if (this.overlay == null || this.player == null || this.starEyeDescriptionHookFailed) return;
+      try {
+         Object currentPlayer = this.player.get(null);
+         if (currentPlayer == null) return;
+         Object relics = currentPlayer.getClass().getField("relics").get(currentPlayer);
+         if (!(relics instanceof Iterable<?>)) return;
+         for (Object relic : (Iterable<?>) relics) {
+            if (relic instanceof StarEyeRelic) ((StarEyeRelic) relic).refreshDescription();
+         }
+      } catch (LinkageError | Exception error) {
+         this.starEyeDescriptionHookFailed = true;
+         log("star-eye description refresh", error);
+      }
+   }
+
+   private void showUpdateNoticeIfNeeded() {
+      if (this.overlay == null || this.journey == null || this.roomHookFailed || this.updateNoticeHookFailed
+            || this.gameMode == null || this.player == null || this.getNode == null || this.overlay.selectingScope()) return;
+      try {
+         if ("GAMEPLAY".equals(String.valueOf(this.gameMode.get(null)))
+               && this.player.get(null) != null
+               && this.getNode.invoke(null) != null
+               && this.journey.run.state().initialized) {
+            this.overlay.showUpdateNotice();
+         }
+      } catch (LinkageError | Exception error) {
+         this.updateNoticeHookFailed = true;
+         log("update notice hook disabled", error);
       }
    }
 
@@ -244,49 +281,54 @@ public final class VocabularySpire
 
    @Override
    public void receivePostCreateStartingRelics(PlayerClass var1, ArrayList<String> var2) {
+      boolean hasLearningRelic = false;
+      boolean hasStarEye = false;
       for (String var3 : var2) {
          if (LearningRelics.stage(var3) >= 0) {
-            return;
+            hasLearningRelic = true;
+         }
+         if (StarEyeRelic.ID.equals(var3)) {
+            hasStarEye = true;
          }
       }
+      if (!hasStarEye) var2.add(StarEyeRelic.ID);
+      if (!hasLearningRelic) var2.add(StarterExamRelic.ID);
+   }
 
-      var2.add("VocabularySpire:BeforeExam");
+   static String starEyeDescription() {
+      if (instance == null || instance.overlay == null) {
+         return "当前错词压力合计：0 NL 本幕敌方增益将在对局中显示。";
+      }
+      EnemyPressure.Snapshot snapshot = instance.enemyPressure == null ? null : instance.enemyPressure.snapshot();
+      return instance.overlay.starEyeDescription(snapshot);
    }
 
    @Override
-   public void receiveOnBattleStart(AbstractRoom var1) {
-      if (!this.failed && (this.journey == null || !this.journey.terminal())) {
-         this.pendingBattle = var1;
-         this.prepareBattle();
+   public void receiveOnBattleStart(AbstractRoom room) {
+      if (!this.failed && this.enemyPressure != null && room != null) {
+         this.pendingBattle = room;
+         if (room == EnemyPressure.activeRoom()) this.prepareBattle(room);
       }
    }
 
-   private void prepareBattle() {
-      if (this.pendingBattle != null && this.journey != null && this.journey.prepareAct() && !this.challenge.ownsFlow() && !this.journey.terminal()) {
-         try {
-            String var1 = RoomStudyController.roomKey(this.examGame.battleKey());
-            RoomChallenge var2 = this.journeyRun.state().roomReview;
-            if (this.overlay.storage.rooms && this.overlay.course().totalWords > 0 && (var2 == null || !var1.equals(var2.roomKey))) {
-               this.rooms.enter();
-            }
-
-            if (this.rooms.ownsFlow()) {
-               return;
-            }
-
-            Object var3 = this.pendingBattle;
-            if (!this.enemyPressure.start(var3)) {
-               return;
-            }
-
-            this.pendingBattle = null;
-            this.riverRealm.beginBattle(var3);
-         } catch (LinkageError | Exception var4) {
-            this.journey.uiFailure(var4);
-         }
+   private void prepareBattle(AbstractRoom room) {
+      if (room == null || this.enemyPressure.tracks(room) || this.overlay.selectingScope()
+            || this.journey.terminal() || this.journey.ownsFlow() || this.challenge.ownsFlow()
+            || this.riverRealm.ownsFlow()) return;
+      try {
+         if (!this.journey.prepareAct()) return;
+         String key = RoomStudyController.roomKey(this.examGame.battleKey());
+         RoomChallenge review = this.journeyRun.state().roomReview;
+         if (this.overlay.storage.rooms && this.overlay.course().totalWords > 0
+               && (review == null || !key.equals(review.roomKey))) this.rooms.enter();
+         if (this.rooms.ownsFlow()) return;
+         this.enemyPressure.start(room);
+         this.pendingBattle = null;
+         this.riverRealm.beginBattle(room);
+      } catch (LinkageError | Exception error) {
+         this.journey.uiFailure(error);
       }
    }
-
    @Override
    public boolean receivePostCampfire() {
       if (!this.realmSelection) {
@@ -338,7 +380,6 @@ public final class VocabularySpire
          try {
             this.journey.heartVictory();
             if (this.journey.terminal()) {
-               this.pendingBattle = null;
                return;
             }
 
@@ -395,15 +436,9 @@ public final class VocabularySpire
    }
 
    public static void afterCampfireSleep(Object var0) {
-      if (instance != null && !instance.failed && instance.challenge != null) {
-         try {
-            if (var0.getClass().getField("isDone").getBoolean(var0)) {
-               instance.challenge.rested(var0);
-            }
-         } catch (LinkageError | Exception var2) {
-            log("rest hook", var2);
-         }
-      }
+      // ScoreGuide used to open a protected 15-word review after sleeping at a
+      // campfire. It is now a continuous battle modifier, so resting has no
+      // vocabulary side effect. The entry point remains for old integrations.
    }
 
    public static boolean interceptPlayerDeath(Object var0) {
@@ -598,9 +633,6 @@ public final class VocabularySpire
                }
 
                instance.journey.tick();
-               if (instance.journey.terminal()) {
-                  instance.pendingBattle = null;
-               }
 
                if (!instance.journey.ownsFlow() && !instance.journey.terminal()) {
                   instance.riverRealm.tick();
@@ -608,7 +640,11 @@ public final class VocabularySpire
 
                if (!instance.journey.ownsFlow() && !instance.journey.terminal() && !instance.riverRealm.ownsFlow()) {
                   instance.challenge.tick();
-                  instance.prepareBattle();
+                  // Let BaseMod deliver the normal callback before trying an untracked combat.
+                  AbstractRoom activeBattle = EnemyPressure.activeRoom();
+                  if (activeBattle == instance.pendingBattle || AbstractRoom.waitTimer <= 0f) {
+                     instance.prepareBattle(activeBattle);
+                  }
                   if (!instance.challenge.ownsFlow()) {
                      instance.rooms.tick();
                      if (!instance.rooms.ownsFlow()) {
@@ -620,11 +656,8 @@ public final class VocabularySpire
                   }
                }
 
-               if (instance.enemyPressure != null) {
-                  instance.enemyPressure.tick();
-               }
-
                boolean var2 = instance.overlay.tick();
+               if (var2) instance.refreshStarEyeDescription();
                if (var2) {
                   instance.inputFirst.invoke(null);
                   instance.inputLast.invoke(null);
