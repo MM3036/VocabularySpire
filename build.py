@@ -88,7 +88,7 @@ def main():
     args.ecj_jar = args.ecj_jar.resolve()
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    target = dist / "VocabularySpire-0.16.40.jar"
+    target = dist / "VocabularySpire-0.16.41.jar"
     with tempfile.TemporaryDirectory(prefix="vocabularyspire-", dir=dist) as draft:
         temporary = Path(draft)
         classes = temporary / "classes"

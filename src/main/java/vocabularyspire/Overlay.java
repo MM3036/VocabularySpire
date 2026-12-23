@@ -2111,6 +2111,10 @@ public final class Overlay {
             }
          }).enabled = (this.page + 1) * 6 < this.entries.size();
       } else if (this.mode == Overlay.Mode.MESSAGE) {
+         if (this.updateNoticeOpen) {
+            this.button("继续", -250.0F, -420.0F, 500.0F, 75.0F, this::continueMessage);
+            return;
+         }
          if (textPages(this.message, 420) > 1) {
             this.button("上一段", -500.0F, -135.0F, 210.0F, 55.0F, () -> {
                if (this.messagePage > 0) {
@@ -4609,6 +4613,8 @@ public final class Overlay {
                   // The realm background itself is drawn behind its controls.
                } else if (this.mode == Overlay.Mode.GUIDE) {
                   this.panel(var1, -870.0F, -500.0F, 1740.0F, 1000.0F);
+               } else if (this.mode == Overlay.Mode.MESSAGE && this.updateNoticeOpen) {
+                  this.panel(var1, -840.0F, -470.0F, 1680.0F, 940.0F);
                 } else if (this.mode == Overlay.Mode.RULES) {
                    float frameWidth = this.rulesFrameWidth();
                    float frameHeight = this.rulesFrameHeight();
@@ -5052,6 +5058,8 @@ public final class Overlay {
                Object var231 = null;
                var231 = null;
             }
+         } else if (this.mode == Overlay.Mode.MESSAGE && this.updateNoticeOpen) {
+            this.drawUpdateNotice(var1);
          } else if (this.mode == Overlay.Mode.MESSAGE) {
             String var267 = textPage(this.message, this.messagePage, 420);
             Color var160 = this.palette.TEXT;
@@ -6074,6 +6082,22 @@ public final class Overlay {
       }
 
       this.font.draw(var1, var9, this.width / 2.0F - var4 * this.scale / 2.0F, this.height / 2.0F + var3 * this.scale);
+   }
+
+   private void drawUpdateNotice(SpriteBatch batch) {
+      float size = 34.0F;
+      float textWidth = 1520.0F * this.scale;
+      float textHeight = 625.0F * this.scale;
+      this.selectFont(size);
+      this.font.setColor(this.palette.TEXT);
+      GlyphLayout layout = new GlyphLayout();
+      while (true) {
+         this.font.getData().setScale(size * this.scale / this.unscaledCapHeight);
+         layout.setText(this.font, this.message, this.palette.TEXT, textWidth, 8, true);
+         if (layout.width <= textWidth + 0.1F && layout.height <= textHeight + 0.1F) break;
+         size -= 1.0F;
+      }
+      this.font.draw(batch, layout, (this.width - textWidth) / 2.0F, this.height / 2.0F + 300.0F * this.scale);
    }
 
    private void drawSidebarTab(SpriteBatch var1, Overlay.Button var2, boolean var3) {

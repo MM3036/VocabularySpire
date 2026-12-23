@@ -2,6 +2,10 @@
 
 VocabularySpire 是《杀戮尖塔》一代的中文英语学习模组。出牌查词、进房答题、战后考四级。背熟的词可以带来遗物和卡牌强化，反复答错的词会给后续战斗增加压力。倒下后还可能碰上「恩？刘晓燕」复活考。
 
+## 0.16.41
+
+- 放大首次进入对局时的更新引导正文，采用单页布局，完整显示所有说明。
+
 ## 0.16.40
 
 - 新增原版模式，开局前可选择，保留出牌查词、进房挑战及词表工具，游戏数值按原版规则结算。
@@ -101,7 +105,7 @@ Steam 玩家订阅 ModTheSpire、BaseMod 和本模组，然后从 Steam 启动�
 - [VocabularySpire 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3853252376)
 - [ModTheSpire](https://steamcommunity.com/sharedfiles/filedetails/?id=1605060445) · [BaseMod](https://steamcommunity.com/sharedfiles/filedetails/?id=1605833019)
 
-手动安装可在 [GitHub Releases](https://github.com/MM3036/VocabularySpire/releases/latest) 的「Assets（资产）」下载模组本体，也可直接下载 [VocabularySpire-0.16.40.jar](https://github.com/MM3036/VocabularySpire/releases/download/v0.16.40/VocabularySpire-0.16.40.jar)。电脑手动安装时，将 JAR 放进 ModTheSpire 使用的 `mods` 目录，并启用 BaseMod 和 VocabularySpire。Android 的 Slay the Amethyst 1.6.2 使用同一份 JAR，按手机启动器的方式安装。学习进度保存在各自设备上。
+手动安装可在 [GitHub Releases](https://github.com/MM3036/VocabularySpire/releases/latest) 的「Assets（资产）」下载模组本体，也可直接下载 [VocabularySpire-0.16.41.jar](https://github.com/MM3036/VocabularySpire/releases/download/v0.16.41/VocabularySpire-0.16.41.jar)。电脑手动安装时，将 JAR 放进 ModTheSpire 使用的 `mods` 目录，并启用 BaseMod 和 VocabularySpire。Android 的 Slay the Amethyst 1.6.2 使用同一份 JAR，按手机启动器的方式安装。学习进度保存在各自设备上。
 
 ### 词表格式示例
 
@@ -114,7 +118,7 @@ reconcile,和解；使一致
 
 ## 从源码构建
 
-当前源码对应 0.16.40，包含上述词表系统、私人仓库、小骨龙、元境及功能引导改动。部分只有已发布字节码的类从 0.16.26 JAR 恢复为 Java 并修正编译问题，文件清单见 [SOURCE.md](SOURCE.md)。构建产物会随打包资源和构建环境而变化。
+当前源码对应 0.16.41，包含上述词表系统、私人仓库、小骨龙、元境及功能引导改动。部分只有已发布字节码的类从 0.16.26 JAR 恢复为 Java 并修正编译问题，文件清单见 [SOURCE.md](SOURCE.md)。构建产物会随打包资源和构建环境而变化。
 
 需要 Python 3.8+、Java 8+、Eclipse ECJ 3.26.0，以及本机安装的《杀戮尖塔》一代 `desktop-1.0.jar`、ModTheSpire.jar 和 BaseMod.jar。构建产物面向 Java 8。下面使用 PowerShell，路径替换为本机文件。
 
@@ -126,7 +130,7 @@ python build.py --game-jar 'D:/SteamLibrary/steamapps/common/SlayTheSpire/deskto
 
 [ECJ 3.33.0](https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.33.0/)
 
-产物位于 `dist/VocabularySpire-0.16.40.jar`。源码已包含八类考试词库与所需场景资源，可直接构建。仓库提供检测用词表，构建后也可导入自己的词表。可选的 `--workshop-resources /path/to/VocabularySpire.jar` 参数仍接受 0.16.26、0.16.29、0.16.30、0.16.31、0.16.32、0.16.33、0.16.34、0.16.35、0.16.36、0.16.37、0.16.38 或 0.16.39 JAR，并只补齐源码包中缺少的资源。
+产物位于 `dist/VocabularySpire-0.16.41.jar`。源码已包含八类考试词库与所需场景资源，可直接构建。仓库提供检测用词表，构建后也可导入自己的词表。可选的 `--workshop-resources /path/to/VocabularySpire.jar` 参数仍接受 0.16.26、0.16.29、0.16.30、0.16.31、0.16.32、0.16.33、0.16.34、0.16.35、0.16.36、0.16.37、0.16.38 或 0.16.39 JAR，并只补齐源码包中缺少的资源。
 
 `--test` 运行词表导入导出、刷词同步、存档兼容、功能引导、新局结算、复活流程和 0.16.30 至 0.16.36 新增 UI/遗物/元境回归。可用 `--test-java /path/to/java8` 在 Java 8 上执行。若 Java 17 未加入 PATH，可用 `--java /path/to/java17` 指定。
 

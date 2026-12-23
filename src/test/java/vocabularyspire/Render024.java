@@ -155,6 +155,9 @@ public final class Render024 {
         boolean shown=(Boolean)field(ui,field(ui,"mode")==Overlay.Mode.CHALLENGE?"challengeRevealed":"revealed");
         for(int index=0;index<b.text.size();index++) {
             TextBox box=b.text.get(index);
+            if (Boolean.TRUE.equals(field(ui, "updateNoticeOpen")) && !box.text.equals(title) && !box.text.equals("继续")) {
+                check(box.h / scale >= 27.0f, "update notice body uses readable text: " + box.text);
+            }
             if(box.text.equals("记得复习单词本")) {
                 check(box.h/scale>=42,"exam notebook reminder uses large headline text");
                 check(box.y+box.h<height/2,"exam reminder has a dedicated area above confirmation");
