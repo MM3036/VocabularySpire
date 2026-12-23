@@ -6,6 +6,10 @@ import java.util.function.Predicate;
 /** Separate, per-run relics; chapter identities survive part reordering and reimports. */
 public final class RiverState {
     public boolean claimed, owned, realm;
+    public String realmChoice;
+    public int realmDeckCount;
+    public long realmChoiceRevision;
+    public boolean realmChoiceSaved;
     public int charges;
     public HashSet<String> credited = new HashSet<String>();
     public RiverReview review;
@@ -33,15 +37,13 @@ public final class RiverState {
             if (completed.size() < 13) return false;
             claimed = owned = true; charges = 1; credited.addAll(completed); return true;
         }
-        if (!owned) return false; // Destruction is final for this run, not an immediate re-grant loop.
-        int before = credited.size(); credited.addAll(completed);
-        int added = credited.size() - before;
-        if (added == 0) return false;
-        charges = Math.min(3, charges + added); return true;
+        return false;
     }
     void settle() {
         if (review == null || !review.finished() || !"QUESTIONS".equals(review.stage)) return;
-        if (review.correct < review.questions.size() && --charges < 0) owned = false;
+        int mistakes = review.questions.size() - review.correct;
+        if (mistakes == 0) charges = Math.min(3, charges + 1);
+        else if (mistakes >= 4 && --charges < 0) owned = false;
         review.stage = "RESULT";
     }
 }

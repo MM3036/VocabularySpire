@@ -14,4 +14,10 @@ interface RiverRealmGame {
     boolean finalCampfire() throws Exception;
     default List<AbstractCard> realmCards() throws Exception { return Collections.emptyList(); }
     default void addRealmCard(AbstractCard card) throws Exception { }
+    default int realmCardCount(String cardId) throws Exception { return 0; }
+    default AbstractCard realmCard(String cardId) throws Exception {
+        for (AbstractCard card : realmCards()) if (cardId.equals(card.cardID)) return card;
+        throw new IllegalStateException("无法读取元境卡牌 " + cardId);
+    }
+    default void saveRealmChoice() throws Exception { }
 }

@@ -18,7 +18,7 @@ public final class NewRun028 {
     }
 
     private static void rapid() throws Exception {
-        Course course = JourneyTests.course(13, 1);
+        Course course = JourneyTests.course(17, 1);
         Storage storage = new Storage(Files.createTempDirectory("vocab028-rapid-").toFile());
         storage.installCourse(course);
         storage.reviewMode = storage.reviewGuideSeen = true;
@@ -81,6 +81,7 @@ public final class NewRun028 {
                 "new run resets pressure, health, additional rounds, gifts, river and revival");
             check(game.learningRelicStage() == 0 && !approval.earned() && !journey.interceptDeath()
                 && RiverState.completed(ui.course(), ui::runMastered).isEmpty(), "old mastered chapters grant no effects");
+            check(ui.studyRemaining() == 4 && ((MasterySession)Regression022.field(ui,"session")).chapterIndex() == 13, "rapid sweep continues at the first unchecked chapter");
 
             storage.healthRules.consecutive = true;
             journey.rulesChanged();
@@ -100,7 +101,7 @@ public final class NewRun028 {
             journey.tick();
             check(run.state().runFailures.get(missed) == 1 && run.state().rapidChecks.size() == 4 && journey.localErrors(missed, true) == 1,
                 "loading the same run preserves current pressure and completed checks without charging twice");
-            check(ui.studyRemaining() == 9, "a previously studied word can still be tested in the new run");
+            check(ui.studyRemaining() == 0, "historically checked and newly checked words are both skipped");
         } finally {
             ui.pronunciation.close();
         }

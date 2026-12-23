@@ -5,7 +5,9 @@ import java.util.*;
 /** Part of the same durable run transaction as learning rewards. No static run state. */
 public final class NotebookState {
     public static final int MAX_CHARGES = 5;
+    public static final int GOLD_REWARD = 20;
     public int charges, normalWins;
+    public int goldReward;
     public boolean acquired, arrangementRolled, arranged, encountered;
     public String eventRoom;
     public long grantRevision;

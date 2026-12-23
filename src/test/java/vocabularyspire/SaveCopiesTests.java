@@ -18,6 +18,7 @@ public final class SaveCopiesTests {
         if (type == int.class || type == Integer.class) return 7;
         if (type == long.class || type == Long.class) return 19L;
         if (type == boolean.class || type == Boolean.class) return true;
+        if (type.isEnum()) return type.getEnumConstants()[0];
         if (type == EnemyPressure.Snapshot.class) return new EnemyPressure.Snapshot(JourneyTests.course(1, 2), Collections.<String,Integer>emptyMap(), 4, 10, true);
         if (Map.class.isAssignableFrom(type)) {
             Type[] arguments = ((ParameterizedType)generic).getActualTypeArguments();

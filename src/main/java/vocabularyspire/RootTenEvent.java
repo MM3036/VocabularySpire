@@ -9,7 +9,7 @@ public final class RootTenEvent extends AbstractImageEvent {
     private boolean finished;
     public RootTenEvent() {
         super(TITLE, "幕布后的身影举起双手。 NL 你不想再做一滩根号10。 NL NL 一本横格单词本落在你面前。封面上写着：学了才知道。", "vocabularyspire/images/root10.jpg");
-        imageEventText.setDialogOption("[收下] 获得遗物：单词本（初始0/5充能）");
+        imageEventText.setDialogOption("[收下] 获得遗物：单词本（初始0/5充能），获得" + NotebookState.GOLD_REWARD + "压岁钱");
         imageEventText.setDialogOption("[离开] 下次一定");
         VocabularySpire.attachNotebookEvent(this);
     }

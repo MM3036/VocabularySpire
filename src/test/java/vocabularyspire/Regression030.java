@@ -433,6 +433,16 @@ public final class Regression030 {
             neutral.cardID = "neutral-" + i;
             templates.add(neutral);
         }
+        com.megacrit.cardcrawl.cards.AbstractCard special = new com.megacrit.cardcrawl.cards.AbstractCard();
+        special.cardID = "bug-placeholder";
+        special.rarity = "SPECIAL";
+        templates.add(special);
+        com.megacrit.cardcrawl.cards.AbstractCard status = new com.megacrit.cardcrawl.cards.AbstractCard();
+        status.cardID = "invalid-status";
+        status.type = "STATUS";
+        templates.add(status);
+        check(NativeRiverRealmGame.selectRealmCards(Arrays.asList(special, status), colors, new Random(30)).isEmpty(),
+            "realm excludes special placeholder and non-playable cards");
         List<com.megacrit.cardcrawl.cards.AbstractCard> chosen = NativeRiverRealmGame.selectRealmCards(templates, colors, new Random(30));
         check(chosen.size() == 50, "realm samples exactly fifty cards from the combined career pool");
         Set<String> selected = new HashSet<String>();
@@ -442,6 +452,8 @@ public final class Regression030 {
             check(selected.add(card.color + ":" + card.cardID), "realm does not offer duplicate career cards");
             selectedColors.add(card.color);
             check(!templates.contains(card), "realm selection uses independent card copies");
+            check(card.isSeen && !card.isLocked && card.transparency == 1 && card.targetTransparency == 1,
+                "realm cards are visible immediately without native game updates");
         }
         check(selectedColors.equals(colors), "merged pool includes all four base character classes");
     }

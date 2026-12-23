@@ -12,6 +12,7 @@ public final class MaxHealthGainPatch {
 
     @SpirePrefixPatch
     public static void Prefix(Object __instance) {
+        if (!VocabularySpire.gameplayExtrasEnabled()) return;
         try {
             BEFORE.set(__instance.getClass().getField("maxHealth").getInt(__instance));
         } catch (ReflectiveOperationException | RuntimeException error) {

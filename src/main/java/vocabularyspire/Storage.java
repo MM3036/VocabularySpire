@@ -20,12 +20,16 @@ public final class Storage {
    public final File directory;
    private final Properties config = new Properties();
    private Properties achievementCache;
+   private BoneDragonStore boneDragon;
    public boolean cards = true;
    public boolean rooms = true;
    public boolean sequential = true;
    public boolean guideSeen;
    public boolean reviewMode;
+   private GameMode gameMode;
+   boolean vanillaGuideSeen;
    public boolean reviewGuideSeen;
+   public boolean warehouseGuideSeen;
    public boolean playGuideFloatVisible;
    public boolean nightTheme;
    public boolean firstCET4NoticeSeen;
@@ -67,7 +71,16 @@ public final class Storage {
          this.nightTheme = Boolean.parseBoolean(this.config.getProperty("nightTheme", "false"));
          this.guideSeen = Boolean.parseBoolean(this.config.getProperty("guideSeen", "false"));
          this.reviewMode = Boolean.parseBoolean(this.config.getProperty("reviewMode", "false"));
+         if ("VANILLA".equals(this.config.getProperty("gameMode"))) {
+            this.gameMode = GameMode.VANILLA;
+         } else if ("REVIEW".equals(this.config.getProperty("gameMode"))) {
+            this.reviewMode = true;
+         } else if ("LEARNING".equals(this.config.getProperty("gameMode"))) {
+            this.reviewMode = false;
+         }
+         this.vanillaGuideSeen = Boolean.parseBoolean(this.config.getProperty("vanillaGuideSeen", "false"));
          this.reviewGuideSeen = Boolean.parseBoolean(this.config.getProperty("reviewGuideSeen", "false"));
+         this.warehouseGuideSeen = Boolean.parseBoolean(this.config.getProperty("warehouseGuideSeen", "false"));
          this.playGuideFloatVisible = Boolean.parseBoolean(this.config.getProperty("playGuideFloatVisible", "false"));
          this.firstCET4NoticeSeen = Boolean.parseBoolean(this.config.getProperty("firstCET4NoticeSeen", "false"));
          this.firstActNoticeSeen = Boolean.parseBoolean(this.config.getProperty("firstActNoticeSeen", "false"));
@@ -95,6 +108,19 @@ public final class Storage {
          this.healthRules.consecutive = Boolean.parseBoolean(this.config.getProperty("penaltyConsecutive", "false"));
          this.healthRules.everyBlock = Boolean.parseBoolean(this.config.getProperty("penaltyEveryBlock", "false"));
       }
+   }
+
+   GameMode gameMode() {
+      return this.gameMode == GameMode.VANILLA ? this.gameMode : this.legacyGameMode();
+   }
+
+   GameMode legacyGameMode() {
+      return GameMode.fromReview(this.reviewMode);
+   }
+
+   void gameMode(GameMode mode) {
+      this.gameMode = mode;
+      if (mode != GameMode.VANILLA) this.reviewMode = mode == GameMode.REVIEW;
    }
 
    private int setting(String var1, int var2, int var3, int var4) {
@@ -159,6 +185,20 @@ public final class Storage {
 
    public void installCourse(Course var1) throws IOException {
       atomic(new File(this.directory, "course.vsc"), CourseIO.encode(var1));
+   }
+
+   Course loadWarehouse() throws IOException {
+      File file = new File(this.directory, "warehouse.vsc");
+      return file.isFile() ? CourseIO.decode(file) : Course.fromParts(java.util.Collections.emptyList(), null);
+   }
+
+   void saveWarehouse(Course warehouse) throws IOException {
+      atomic(new File(this.directory, "warehouse.vsc"), CourseIO.encode(warehouse));
+   }
+
+   BoneDragonStore boneDragon() throws IOException {
+      if (this.boneDragon == null) this.boneDragon = new BoneDragonStore(this.directory);
+      return this.boneDragon;
    }
 
    String loadNextRunBook() throws IOException {
@@ -448,7 +488,10 @@ public final class Storage {
       this.config.setProperty("englishTestFont", fontSetting(this.englishTestFont));
       this.config.setProperty("guideSeen", Boolean.toString(this.guideSeen));
       this.config.setProperty("reviewMode", Boolean.toString(this.reviewMode));
+      this.config.setProperty("gameMode", this.gameMode().name());
+      this.config.setProperty("vanillaGuideSeen", Boolean.toString(this.vanillaGuideSeen));
       this.config.setProperty("reviewGuideSeen", Boolean.toString(this.reviewGuideSeen));
+      this.config.setProperty("warehouseGuideSeen", Boolean.toString(this.warehouseGuideSeen));
       this.config.setProperty("playGuideFloatVisible", Boolean.toString(this.playGuideFloatVisible));
       this.config.setProperty("firstCET4NoticeSeen", Boolean.toString(this.firstCET4NoticeSeen));
       this.config.setProperty("firstActNoticeSeen", Boolean.toString(this.firstActNoticeSeen));
@@ -473,7 +516,7 @@ public final class Storage {
       }
    }
 
-   private static void atomic(File var0, byte[] var1) throws IOException {
+   static void atomic(File var0, byte[] var1) throws IOException {
       Path var2 = Files.createTempFile(var0.getParentFile().toPath(), var0.getName(), ".tmp");
 
       try {

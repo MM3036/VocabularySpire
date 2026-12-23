@@ -321,13 +321,15 @@ final class RoomStudyController {
          }
 
          if (var2.finished()) {
-            if (var2.extraSelected && !var2.extraCredited && var2.target() >= var2.baseTarget + 5) {
+            if (!this.journey.vanilla() && var2.extraSelected && !var2.extraCredited && var2.target() >= var2.baseTarget + 5) {
                var2.extraCredited = true;
                var13.extraReviews++;
             }
 
-            this.ui.creditNotebook(var13, "room:" + var2.roomKey);
-            var2.hpAfter = Math.max(0, this.game.hp() - var2.hpLoss());
+            if (!this.journey.vanilla()) {
+               this.ui.creditNotebook(var13, "room:" + var2.roomKey);
+               var2.hpAfter = Math.max(0, this.game.hp() - var2.hpLoss());
+            }
             var2.effectRevision = var13.revision + 1L;
             var2.stage = "RESULT";
             this.activeSession = null;
@@ -347,7 +349,7 @@ final class RoomStudyController {
       if ("RESULT".equals(var2.stage) && var2.effectRevision > this.appliedRevision) {
          DeathReview var11 = this.state().death;
          boolean var12 = var11 != null && var2.roomKey.equals(roomKey(var11.battleKey));
-         if (!var12 && var2.hpLoss() > 0) {
+         if (!this.journey.vanilla() && !var12 && var2.hpLoss() > 0) {
             if (var2.hpAfter == 0 && this.ui.storage.unlockHomeAchievement()) {
                this.ui.notice = "成就已解锁：回家吧孩子";
             }

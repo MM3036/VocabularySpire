@@ -62,6 +62,13 @@ final class RunWordSummary {
          }
       }
 
+      if (var1.missedWords != null) {
+         for (java.util.Map.Entry<String, String> miss : var1.missedWords.entrySet()) {
+            if (var1.misses(miss.getKey()) <= 0) continue;
+            Word word = BoneDragonStore.decode(miss.getValue());
+            var2.putIfAbsent(BoneDragonStore.identity(word), word);
+         }
+      }
       return new ArrayList<>(var2.values());
    }
 

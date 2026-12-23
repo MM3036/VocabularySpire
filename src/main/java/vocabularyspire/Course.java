@@ -117,6 +117,17 @@ public final class Course {
       Integer chapter = separator < 0 ? null : this.chapterIds.get(key.substring(0, separator));
       return chapter != null && this.chapters.get(chapter).containsWord(key);
    }
+
+   Word findWord(String key) {
+      int separator = key == null ? -1 : key.indexOf('.');
+      Integer chapter = separator < 0 ? null : this.chapterIds.get(key.substring(0, separator));
+      if (chapter == null) return null;
+      Chapter source = this.chapters.get(chapter);
+      for (int i = 0; i < source.words.size(); i++) {
+         if (source.wordKey(i).equals(key)) return source.words.get(i);
+      }
+      return null;
+   }
    public String positionForKey(String var1) {
       if (var1 != null && var1.length() >= 64) {
          Integer var2 = this.chapterIds.get(var1.substring(0, 64));

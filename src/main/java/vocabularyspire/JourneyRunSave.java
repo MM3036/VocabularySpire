@@ -7,6 +7,8 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.UUID;
+import java.util.Map;
+import java.util.function.Supplier;
 
 public final class JourneyRunSave implements CustomSavable<JourneyRunSave.State> {
    static final String SAVE_KEY = "VocabularySpire:journey";
@@ -17,9 +19,20 @@ public final class JourneyRunSave implements CustomSavable<JourneyRunSave.State>
    private boolean recovering;
    private long nativeRevision = -1L;
    private long loadGeneration;
+   private Storage storage;
+   private Supplier<Course> catalog;
+
+   void catalog(Storage storage, Supplier<Course> catalog) {
+      this.storage = storage;
+      this.catalog = catalog;
+   }
 
    public long loadGeneration() {
       return this.loadGeneration;
+   }
+
+   GameMode gameMode() {
+      return this.value.gameMode;
    }
 
    public void directory(File var1) {
@@ -49,6 +62,7 @@ public final class JourneyRunSave implements CustomSavable<JourneyRunSave.State>
    }
 
    public void reset() {
+      this.syncBoneDragon(this.value);
       this.value = new JourneyRunSave.State();
       this.value.challengeEnabled = true;
       this.boundPlayer = null;
@@ -66,6 +80,8 @@ public final class JourneyRunSave implements CustomSavable<JourneyRunSave.State>
 
          this.value.signature = var2;
          this.value = this.latest(this.value);
+         if (this.catalog != null) this.value.captureMissedWords(this.catalog.get());
+         this.syncBoneDragon(this.value);
       }
    }
 
@@ -101,8 +117,17 @@ public final class JourneyRunSave implements CustomSavable<JourneyRunSave.State>
    }
 
    public void commit(JourneyRunSave.State var1) throws IOException {
+      if (this.catalog != null) var1.captureMissedWords(this.catalog.get());
       Journal022.commit(this.directory, this.value, var1);
       this.value = var1;
+      this.syncBoneDragon(var1);
+   }
+
+   private void syncBoneDragon(JourneyRunSave.State state) {
+      if (this.storage != null && state.missedWords != null && !state.missedWords.isEmpty()) {
+         try { this.storage.boneDragon().observe(state); }
+         catch (IOException | RuntimeException error) { VocabularySpire.log("bone dragon save", error); }
+      }
    }
 
    private File file(String var1) throws IOException {
@@ -148,6 +173,7 @@ public final class JourneyRunSave implements CustomSavable<JourneyRunSave.State>
 
    public static final class State {
       public String runId = UUID.randomUUID().toString();
+      public GameMode gameMode;
       public String signature;
       public long revision;
       public int rulesVersion;
@@ -186,6 +212,24 @@ public final class JourneyRunSave implements CustomSavable<JourneyRunSave.State>
       public HashMap<String, Boolean> rapidChecks = new HashMap<>();
       public long runMasteryRevision;
       public HashMap<String, Integer> reportOnlyFailures = new HashMap<>();
+      public HashMap<String, String> missedWords = new HashMap<>();
+
+      int misses(String key) {
+         long count = this.runFailures.getOrDefault(key, 0);
+         if (this.reportOnlyFailures != null) count += this.reportOnlyFailures.getOrDefault(key, 0);
+         return (int)Math.min(Integer.MAX_VALUE, count);
+      }
+
+      void captureMissedWords(Course course) {
+         if (this.missedWords == null) this.missedWords = new HashMap<>();
+         HashSet<String> keys = new HashSet<>(this.runFailures.keySet());
+         if (this.reportOnlyFailures != null) keys.addAll(this.reportOnlyFailures.keySet());
+         for (String key : keys) {
+            if (this.missedWords.containsKey(key) || this.misses(key) <= 0) continue;
+            Word word = course.findWord(key);
+            if (word != null) this.missedWords.put(key, word.english + "\u0000" + word.meaning);
+         }
+      }
       public HashMap<String, Integer> observedRemembered = new HashMap<>();
       public HashMap<String, Integer> observedFailureStreaks = new HashMap<>();
       public HashMap<String, Integer> observedMasteryStreaks = new HashMap<>();
@@ -235,8 +279,9 @@ public final class JourneyRunSave implements CustomSavable<JourneyRunSave.State>
 
       boolean completed(String key, MasteryProgress learning) {
          if (!this.isolatedStudy) return learning.completed(key);
+         if (learning.reviewMode()) return learning.get(key).reviewSeen || this.rapidChecks.containsKey(key);
          if (!this.runStreaks.containsKey(key)) return false;
-         return learning.reviewMode() ? this.rapidChecks.containsKey(key) : this.mastered(key, learning);
+         return this.mastered(key, learning);
       }
 
       void markRapidCheck(String key) {

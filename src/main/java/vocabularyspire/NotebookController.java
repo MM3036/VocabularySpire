@@ -92,6 +92,17 @@ final class NotebookController {
                 .invoke(relic, player, relics.size(), true);
         player.getClass().getMethod("reorganizeRelics").invoke(player);
     }
+    private void applyGrant(NotebookState book) throws Exception {
+        if (grantApplied || !book.acquired) return;
+        if (book.grantRevision > run.nativeRevision()) {
+            giveRelic();
+            if (book.goldReward > 0) {
+                Object player = game.player();
+                player.getClass().getMethod("gainGold", int.class).invoke(player, book.goldReward);
+            }
+        }
+        grantApplied = true;
+    }
     /** Native hitbox in Settings coordinates. No second visible HUD relic or fake right click. */
     float[] hitbox() {
         try {
@@ -113,10 +124,7 @@ final class NotebookController {
             if (!journalAvailable()) return;
             prepare();
             NotebookState book = NotebookState.of(run.state());
-            if (!grantApplied && book.acquired) {
-                if (book.grantRevision > run.nativeRevision() && !held()) giveRelic();
-                grantApplied = true;
-            }
+            applyGrant(book);
             syncCounter();
             if (!pendingBattles.isEmpty() && System.nanoTime() >= retryAfter) flushBattles();
         } catch (Exception | LinkageError e) { warn("单词本充能暂未保存，点击遗物可重试。", e); retryAfter = System.nanoTime() + 1000000000L; }
@@ -157,10 +165,14 @@ final class NotebookController {
             if (!NotebookState.of(run.state()).acquired) {
                 JourneyRunSave.State next = run.copy(); NotebookState book = NotebookState.of(next);
                 book.acquired = true; book.eventRoom = RoomStudyController.roomKey(game.battleKey()); book.grantRevision = next.revision + 1;
+                book.goldReward = NotebookState.GOLD_REWARD;
                 run.commit(next);
             }
-            if (!grantApplied) { giveRelic(); grantApplied = true; }
-            syncCounter(); event.complete("你获得了遗物：单词本。 NL NL 学了才知道（左键点击）。 NL 似乎无穷无尽... NL NL 初始0/5充能。背完一组或赢得战斗积攒充能后，左键点击遗物打开。长按词条可仅从本上隐藏，原有学习记录保留。");
+            NotebookState book = NotebookState.of(run.state());
+            applyGrant(book);
+            String goldMessage = book.goldReward == 0 ? "" : game.hasRelic("Ectoplasm")
+                ? " NL 灵外质阻止了压岁钱的金币奖励。" : " NL 你获得了" + book.goldReward + "压岁钱。";
+            syncCounter(); event.complete("你获得了遗物：单词本。" + goldMessage + " NL NL 学了才知道（左键点击）。 NL 似乎无穷无尽... NL NL 初始0/5充能。背完一组或赢得战斗积攒充能后，左键点击遗物打开。长按词条可仅从本上隐藏，原有学习记录保留。");
         } catch (Exception | LinkageError e) { warn("单词本暂未领取完成。", e); event.failed(); }
     }
     /** Called INSIDE another controller's run transaction; no nested journal commits. */

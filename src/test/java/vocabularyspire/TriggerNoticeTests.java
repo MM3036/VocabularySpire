@@ -20,10 +20,12 @@ public final class TriggerNoticeTests {
         check(UpdateNotice.shouldShow(reloaded), "a fresh installation has not acknowledged the current release notice");
         UpdateNotice.acknowledge(reloaded);
         check(!UpdateNotice.shouldShow(new Storage(storage.directory)), "acknowledging the current notice persists across restart");
-        check(UpdateNotice.CONTENT.contains("重新加入学习") && UpdateNotice.CONTENT.contains("星眸")
-            && UpdateNotice.CONTENT.contains("加入当前对局") && UpdateNotice.CONTENT.contains("最低为 6")
-            && UpdateNotice.CONTENT.contains("Roboto、Lato、Lora")
-            && UpdateNotice.CONTENT.contains("暗夜主题显示问题"), "release notice covers the confirmed 0.16.38 and 0.16.39 changes");
+        String firstPage = Overlay.textPage(UpdateNotice.CONTENT, 0, 420);
+        check(firstPage.contains("原版模式") && firstPage.contains("小骨龙") && firstPage.contains("第5次")
+            && firstPage.contains("私人仓库") && firstPage.contains("获得遗物的提示"),
+            "first entry page introduces all four new features together");
+        check(UpdateNotice.CONTENT.contains("跨局继续") && UpdateNotice.CONTENT.contains("元境")
+            && UpdateNotice.CONTENT.contains("第四幕出牌限制"), "release notice covers 0.16.40 changes");
         StarEyeRelic relic = new StarEyeRelic();
         check(StarEyeRelic.ID.equals(relic.relicId), "Star Eye relic is registered with its stable id");
         check(relic.getUpdatedDescription().contains("当前错词压力合计") && relic.getUpdatedDescription().contains("本幕敌方增益"),

@@ -1,5 +1,6 @@
 package vocabularyspire;
 
+import com.badlogic.gdx.Input.TextInputListener;
 import java.awt.Desktop;
 import java.awt.EventQueue;
 import java.awt.FileDialog;
@@ -7,9 +8,41 @@ import java.awt.Frame;
 import java.io.File;
 import java.util.Locale;
 import javax.swing.JOptionPane;
+import javax.swing.JDialog;
+import javax.swing.JTextField;
 
 /** Loaded by reflection only after the desktop/Amethyst check. Never opened on the game thread. */
 public final class DesktopFileDialogs implements DesktopFiles.Dialogs {
+    public static void editWarehouseName(String currentName, TextInputListener listener) {
+        EventQueue.invokeLater(() -> {
+            String name = null;
+            try {
+                JTextField field = new JTextField(currentName, 28);
+                JOptionPane pane = new JOptionPane(new Object[]{"词表名称", field}, JOptionPane.PLAIN_MESSAGE,
+                    JOptionPane.OK_CANCEL_OPTION, null, new Object[]{"确认", "取消"}, "确认");
+                JDialog dialog = pane.createDialog(null, "重命名词表");
+                dialog.setAlwaysOnTop(true);
+                dialog.addWindowFocusListener(new java.awt.event.WindowAdapter() {
+                    @Override public void windowGainedFocus(java.awt.event.WindowEvent event) {
+                        dialog.removeWindowFocusListener(this);
+                        field.requestFocusInWindow();
+                        field.selectAll();
+                    }
+                });
+                field.addActionListener(event -> pane.setValue("确认"));
+                try {
+                    dialog.setVisible(true);
+                    if ("确认".equals(pane.getValue())) name = field.getText();
+                } finally {
+                    dialog.dispose();
+                }
+            } catch (RuntimeException error) {
+                VocabularySpire.log("warehouse desktop name dialog", error);
+            }
+            if (name == null) listener.canceled(); else listener.input(name);
+        });
+    }
+
     @Override public File select(final boolean save, final File initial, final DesktopFiles.Request request) throws Exception {
         if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
             try {

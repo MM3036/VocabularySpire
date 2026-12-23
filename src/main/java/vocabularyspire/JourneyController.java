@@ -1,5 +1,6 @@
 package vocabularyspire;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -42,6 +43,7 @@ final class JourneyController {
       this.lifetimeFailures = var5;
       this.legacyApproval = var6;
       var2.directory(var1.storage.directory);
+      var2.catalog(var1.storage, var1::notebookCourse);
       var1.journey = this;
    }
 
@@ -63,6 +65,16 @@ final class JourneyController {
 
    void prepareRoom() throws Exception {
       this.ensure();
+   }
+
+   boolean vanilla() {
+      return this.state().gameMode == GameMode.VANILLA;
+   }
+
+   void gameMode(GameMode mode) throws IOException {
+      JourneyRunSave.State updated = this.run.copy();
+      updated.gameMode = mode;
+      this.run.commit(updated);
    }
 
    void roomLethal() throws Exception {
@@ -103,6 +115,7 @@ final class JourneyController {
             this.legacyApproval.bind(var1);
          }
 
+         this.ui.syncGameMode(this.state().gameMode);
          this.ui.applyScope(this.state().selectedChapters);
          if (this.state().selectedChapters != null && !this.state().scopeReady) {
             if (this.state().scopeResetToken != null) {
@@ -118,7 +131,7 @@ final class JourneyController {
             this.commit(confirmed);
          }
 
-         if (this.state().rulesVersion < 1) {
+         if (!this.vanilla() && this.state().rulesVersion < 1) {
             JourneyRunSave.State var8 = this.run.copy();
             var8.rulesVersion = 1;
             var8.pressure = new HashMap<>();
@@ -142,7 +155,7 @@ final class JourneyController {
             this.commit(var8);
          }
 
-         RiverReview var9 = RiverState.of(this.state()).review;
+         RiverReview var9 = this.vanilla() ? null : RiverState.of(this.state()).review;
          if (var9 != null) {
             long var10 = this.ui.progress().revision();
             var9.replay(this.ui.progress());
@@ -160,6 +173,16 @@ final class JourneyController {
             if (this.ui.suspended != this.state().reviewsSuspended) {
                this.ui.restoreReviewPause(this.state().reviewsSuspended);
             }
+         }
+
+         if (this.vanilla()) {
+            if (!this.state().initialized) {
+               JourneyRunSave.State initialized = this.run.copy();
+               initialized.initialized = true;
+               this.observe(initialized);
+               this.commit(initialized);
+            }
+            return;
          }
 
          if (!this.state().initialized || !this.state().studyHealthInitialized) {
@@ -240,10 +263,28 @@ final class JourneyController {
       }
    }
 
+   boolean replaceScope(Set<String> chapters) {
+      if (this.terminal() || this.state().selectedChapters == null) return true;
+      try {
+         JourneyRunSave.State updated = this.run.copy();
+         updated.selectedChapters = new HashSet<>(chapters);
+         updated.scopeReady = false;
+         this.commit(updated);
+         this.ensure();
+         this.checkedCourse = null;
+         this.checkedVersion = -1L;
+         return true;
+      } catch (Exception | LinkageError error) {
+         this.fail(error);
+         return false;
+      }
+   }
+
    boolean prepareAct() {
       try {
          if (!this.terminal() && this.game.player() != null && !this.ui.selectingScope()) {
             this.ensure();
+            if (this.vanilla()) return this.error == null;
             int var1 = this.act();
             if (this.state().pressureAct == 0) {
                JourneyRunSave.State var2 = this.run.copy();
@@ -503,6 +544,18 @@ final class JourneyController {
                return;
             }
 
+            if (this.vanilla()) {
+               if (this.run.recovering()) {
+                  this.syncPenalties();
+                  this.run.recovered();
+               }
+               if (this.state().endReason != null) {
+                  this.terminal = true;
+                  this.reportPrompt();
+               }
+               return;
+            }
+
             if (this.run.recovering()) {
                JourneyRunSave.HealthChange var3 = this.state().health;
                if (var3 != null && var3.revision > this.run.nativeRevision() && var3.battleKey.equals(this.game.battleKey())) {
@@ -574,6 +627,7 @@ final class JourneyController {
    }
 
    private boolean award() throws Exception {
+      if (this.vanilla()) return false;
       if (this.checkedCourse == this.ui.course() && this.checkedVersion == this.state().masteryRevision(this.ui.progress())) {
          return false;
       } else {
@@ -680,7 +734,7 @@ final class JourneyController {
                return true;
             } else {
                this.ensure();
-               if (this.state().isolatedStudy) {
+               if (this.state().isolatedStudy || this.vanilla()) {
                   this.syncPenalties(var1);
                   if (!this.terminal) this.award();
                   return !this.terminal && this.error == null;
@@ -715,6 +769,7 @@ final class JourneyController {
 
    private void syncPenalties(String var1) throws Exception {
       JourneyRunSave.State var2 = this.run.copy();
+      boolean gameplayExtras = !this.vanilla();
       long var3 = 0L;
       long var5 = 0L;
       boolean var7 = false;
@@ -754,12 +809,13 @@ final class JourneyController {
                }
             }
 
-            var3 = Math.min(2147483647L, var3 + var8.lossBetween(var20, var21));
+            if (gameplayExtras) {
+               var3 = Math.min(2147483647L, var3 + var8.lossBetween(var20, var21));
+               int pressure = var2.pressure.getOrDefault(var10, 0);
+               putSparse(var2.pressure, var10, addCount(pressure, newMisses));
+            }
             var14.failures = var13;
             putSparse(var2.runFailures, var10, var19);
-            Integer var22 = var2.pressure.get(var10);
-            int var23 = var22 == null ? 0 : var22;
-            putSparse(var2.pressure, var10, (int)Math.min(2147483647L, (long)var23 + var13 - var16));
             var7 = true;
          }
 
@@ -791,7 +847,7 @@ final class JourneyController {
                   && var12.passErrors <= var8.rewardMaxErrors;
             }
          }
-         if (firstPass) {
+         if (gameplayExtras && firstPass) {
             var2.qualifyingWords = addCount(var2.qualifyingWords, 1);
             var2.rewardRemainder++;
             if (var2.rewardRemainder >= var8.rewardEvery) {
@@ -804,6 +860,10 @@ final class JourneyController {
       }
 
       if (var7) {
+         if (!gameplayExtras) {
+            this.commit(var2);
+            return;
+         }
          int var24 = (int)Math.max(0L, this.game.maxHp() - var3);
          int var25 = var24 == 0 ? 0 : (int)Math.min(var5, 2147483647L - var24);
          if (var3 > 0L || var25 > 0) {
@@ -1062,6 +1122,10 @@ final class JourneyController {
          }
 
          this.ensure();
+         if (this.vanilla()) {
+            this.endRun("胜利");
+            return;
+         }
          if (this.state().heartKilled) {
             this.endRun("胜利");
             this.unlockAchievement();
@@ -1096,6 +1160,7 @@ final class JourneyController {
          }
 
          this.error = null;
+         if (!this.terminal() && this.game.player() != null) this.ensure();
          if (this.state().endReason != null) {
             this.terminal = true;
             this.reportPrompt();
@@ -1109,6 +1174,13 @@ final class JourneyController {
          if (this.ui.selectingScope() && this.state().selectedChapters != null) {
             this.ensure();
             this.ui.scopeConfirmed();
+            return;
+         }
+
+         if (this.vanilla()) {
+            this.syncPenalties();
+            this.ui.refreshLearning();
+            this.ui.journeyRetryFinished();
             return;
          }
 

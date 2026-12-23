@@ -86,8 +86,19 @@ final class NativeRiverRealmGame implements RiverRealmGame {
                 if (!(value instanceof AbstractCard)) continue;
                 Object color = value.getClass().getField("color").get(value);
                 if (classColors == null || !classColors.contains(String.valueOf(color))) continue;
+                String rarity = String.valueOf(value.getClass().getField("rarity").get(value));
+                String type = String.valueOf(value.getClass().getField("type").get(value));
+                if (!Arrays.asList("BASIC", "COMMON", "UNCOMMON", "RARE").contains(rarity)
+                        || !Arrays.asList("ATTACK", "SKILL", "POWER").contains(type)) continue;
                 Object copy = value.getClass().getMethod("makeCopy").invoke(value);
                 if (!(copy instanceof AbstractCard)) continue;
+                // Some copies omit the atlas region even though the library template has loaded it.
+                AbstractCard template = (AbstractCard)value;
+                AbstractCard display = (AbstractCard)copy;
+                if (display.portrait == null) display.portrait = template.portrait;
+                display.isLocked = false;
+                display.isSeen = true;
+                display.unfadeOut();
                 String id;
                 try {
                     id = String.valueOf(value.getClass().getField("cardID").get(value));
@@ -119,9 +130,52 @@ final class NativeRiverRealmGame implements RiverRealmGame {
         return colors;
     }
     public void addRealmCard(AbstractCard card) throws Exception {
-        if (card == null) return;
-        Object hand = player().getClass().getField("hand").get(player());
-        hand.getClass().getMethod("addToHand", AbstractCard.class).invoke(hand, card);
+        if (card == null) throw new IllegalArgumentException("元境卡牌为空");
+        Object deck = player().getClass().getField("masterDeck").get(player());
+        deck.getClass().getMethod("addToTop", AbstractCard.class).invoke(deck, card);
+    }
+    public int realmCardCount(String cardId) throws Exception {
+        Object deck = player().getClass().getField("masterDeck").get(player());
+        int count = 0;
+        for (Object value : (Iterable<?>)deck.getClass().getField("group").get(deck)) {
+            if (value instanceof AbstractCard && cardId.equals(((AbstractCard)value).cardID)) count++;
+        }
+        return count;
+    }
+    public AbstractCard realmCard(String cardId) throws Exception {
+        Class<?> library = Class.forName("com.megacrit.cardcrawl.helpers.CardLibrary");
+        AbstractCard card = (AbstractCard)library.getMethod("getCard", String.class).invoke(null, cardId);
+        if (card == null) throw new IllegalStateException("无法读取元境卡牌 " + cardId);
+        return card.makeCopy();
+    }
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    public void saveRealmChoice() throws Exception {
+        Class<?> type = Class.forName("com.megacrit.cardcrawl.saveAndContinue.SaveFile$SaveType");
+        Object enterRoom = Enum.valueOf((Class)type, "ENTER_ROOM");
+        Class<?> file = Class.forName("com.megacrit.cardcrawl.saveAndContinue.SaveFile");
+        Object snapshot = file.getConstructor(type).newInstance(enterRoom);
+        Class<?> saves = Class.forName("com.megacrit.cardcrawl.saveAndContinue.SaveAndContinue");
+        saves.getMethod("save", file).invoke(null, snapshot);
+        // The desktop game enqueues its save asynchronously. Verify the actual
+        // autosave before marking the journaled card choice as settled.
+        Field chosenClass = player().getClass().getField("chosenClass");
+        Method read = saves.getMethod("loadSaveString", chosenClass.getType());
+        Object character = chosenClass.get(player());
+        com.google.gson.Gson json = new com.google.gson.Gson();
+        com.google.gson.JsonElement expectedCards = json.toJsonTree(file.getField("cards").get(snapshot));
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+        do {
+            try {
+                com.google.gson.JsonObject written = json.fromJson((String)read.invoke(null, character), com.google.gson.JsonObject.class);
+                if (written != null && expectedCards.equals(written.get("cards"))
+                    && written.get("seed").getAsLong() == file.getField("seed").getLong(snapshot)
+                    && written.get("floor_num").getAsInt() == file.getField("floor_num").getInt(snapshot)) return;
+            } catch (ReflectiveOperationException | RuntimeException ignored) {
+                // An older save or an in-flight write can be visible briefly.
+            }
+            Thread.sleep(25);
+        } while (System.nanoTime() < deadline);
+        throw new java.io.IOException("元境卡牌尚未写入游戏存档，请重试");
     }
     public void dexterity(int amount) throws Exception {
         if (amount <= 0) return;

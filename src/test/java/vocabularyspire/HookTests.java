@@ -18,7 +18,9 @@ import java.util.Set;
 public final class HookTests {
     public static final class Player extends com.megacrit.cardcrawl.characters.AbstractPlayer {
         public int maxHealth = 80, currentHealth = 80, currentBlock;
+        public int gold = 99;
         public boolean isDead, isDying;
+        public void gainGold(int amount) { if (!hasRelic("Ectoplasm")) gold += amount; }
         public void decreaseMaxHealth(int amount) { maxHealth = Math.max(1, maxHealth - amount); currentHealth = Math.min(currentHealth, maxHealth); }
         public void loseBlock() { currentBlock = 0; }
         public void healthBarUpdatedEvent() {}
@@ -71,6 +73,211 @@ public final class HookTests {
             JourneyRunSave.State next = ui.journey.run.copy(); next.roomReview = null; ui.journey.run.commit(next); ui.rooms.reset();
         }
         ui.recover(text);
+    }
+
+    private static void vanillaRun(Overlay ui) throws Exception {
+        ((EditRelicsSubscriber) BaseMod.subscriber).receiveEditRelics();
+        ui.clearRelicNotices();
+        java.util.Queue<?> notices = (java.util.Queue<?>) get(ui, "relicNotices");
+        check(!BaseMod.relics.isEmpty(), "custom relic registry is populated for notification checks");
+        for (AbstractRelic template : BaseMod.relics.values()) {
+            if (!(template instanceof VocabularyRelic)) continue;
+            int before = notices.size();
+            AbstractRelic acquired = template.makeCopy();
+            check(notices.size() == before, "relic previews do not queue acquisition notices");
+            acquired.onEquip();
+            acquired.onEquip();
+            check(notices.size() == before + 1 && notices.contains(acquired.name),
+                "every custom relic queues exactly one acquisition notice");
+        }
+        int beforeLoad = notices.size();
+        CardCrawlGame.loadingSave = true;
+        new RiverRelic().onEquip();
+        CardCrawlGame.loadingSave = false;
+        check(notices.size() == beforeLoad, "loading a relic does not repeat its acquisition notice");
+        ui.clearRelicNotices();
+        AbstractDungeon.node = new Object();
+        AbstractDungeon.screen = AbstractDungeon.CurrentScreen.NONE;
+        CardCrawlGame.mode = "CHAR_SELECT";
+        ui.storage.gameMode(GameMode.LEARNING);
+        ui.storage.reviewGuideSeen = false;
+        Regression022.set(ui, "mode", Overlay.Mode.SETTINGS);
+        OverlayTests.use(ui); OverlayTests.clickLabel("刷词模式");
+        check(ui.storage.gameMode() == GameMode.REVIEW && ui.progress().reviewMode(), "middle position selects rapid study");
+        Regression022.set(ui, "mode", Overlay.Mode.SETTINGS);
+        OverlayTests.use(ui); OverlayTests.clickLabel("原版模式");
+        check(ui.storage.gameMode() == GameMode.VANILLA && !ui.progress().reviewMode()
+            && get(ui, "mode") == Overlay.Mode.MESSAGE && new Storage(ui.storage.directory).vanillaGuideSeen,
+            "right position selects vanilla, shows onboarding and saves it");
+        ((PreStartGameSubscriber)BaseMod.subscriber).receivePreStartGame();
+        Player player = new Player();
+        AbstractDungeon.player = player;
+        CardCrawlGame.mode = "GAMEPLAY";
+        java.util.ArrayList<String> startingRelics = new java.util.ArrayList<>();
+        startingRelics.add("Burning Blood");
+        ((PostCreateStartingRelicsSubscriber)BaseMod.subscriber).receivePostCreateStartingRelics(
+            com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass.IRONCLAD, startingRelics);
+        check(startingRelics.equals(java.util.Collections.singletonList("Burning Blood"))
+            && !ui.selectingScope(), "vanilla starts with native relics and native opening");
+        Regression022.set(ui, "mode", Overlay.Mode.SETTINGS);
+        OverlayTests.use(ui); OverlayTests.clickLabel("学习模式");
+        check(ui.journey.vanilla() && ui.storage.gameMode() == GameMode.VANILLA, "vanilla cannot be switched mid-run");
+        AbstractDungeon.actNum = 1;
+        AbstractDungeon.floorNum = 2;
+        Room first = new Room();
+        first.phase = com.megacrit.cardcrawl.rooms.AbstractRoom.RoomPhase.COMBAT;
+        AbstractDungeon.room = first;
+        ui.storage.rooms = true;
+        ui.storage.cards = true;
+        ((OnStartBattleSubscriber)BaseMod.subscriber).receiveOnBattleStart(first);
+        VocabularySpire.beforeUpdate();
+        check(ui.rooms.ownsFlow(), "vanilla opens the normal room challenge (room=" + ui.rooms.review()
+            + ", words=" + ui.course().totalWords + ", paused=" + ui.suspended
+            + ", overlay=" + get(ui, "mode") + ", initialized=" + ui.journey.run.state().initialized
+            + ", roomHookFailed=" + get(get(null, "instance"), "roomHookFailed") + ")");
+        ui.rooms.start(2);
+        ui.rooms.answer(false);
+        ui.rooms.answer(false);
+        ui.rooms.closeResult();
+        check(player.currentHealth == 80 && player.maxHealth == 80 && ui.journey.run.state().pressure.isEmpty()
+            && ui.journey.run.state().runFailures.values().stream().mapToInt(Integer::intValue).sum() == 2,
+            "vanilla records wrong answers and preserves current and maximum health");
+        ((OnCardUseSubscriber)BaseMod.subscriber).receiveCardUsed(new AbstractCard());
+        check(get(ui, "mode") == Overlay.Mode.QUIZ, "vanilla retains card-triggered review");
+        ui.recover("vanilla fixture");
+        ((PostBattleSubscriber)BaseMod.subscriber).receivePostBattle(first);
+        AbstractDungeon.actNum = 4;
+        AbstractDungeon.floorNum = 51;
+        Room fourth = new Room();
+        fourth.phase = com.megacrit.cardcrawl.rooms.AbstractRoom.RoomPhase.COMBAT;
+        AbstractDungeon.room = fourth;
+        ((OnStartBattleSubscriber)BaseMod.subscriber).receiveOnBattleStart(fourth);
+        VocabularySpire.beforeUpdate();
+        check(!ui.journey.actPending() && first.rewards.isEmpty()
+            && ui.journey.run.state().battlePressure == null && AbstractDungeon.actionManager.queue.isEmpty(),
+            "vanilla skips cross-act exam, battle powers and exam rewards");
+        check(VocabularySpire.scheduledNotebookEvent() == null
+            && !VocabularySpire.interceptPlayerDeath(player)
+            && !TurnCardLimitPatch.Prefix(new AbstractCard()).isPresent(),
+            "vanilla skips forced events, revival and custom turn limits");
+        VocabularySpire.enterRealm();
+        check(((PostCampfireSubscriber)BaseMod.subscriber).receivePostCampfire(), "vanilla leaves the campfire action native");
+        JourneyRunSave.State save = new com.google.gson.Gson().fromJson(
+            new com.google.gson.Gson().toJson(ui.journey.run.onSave()), JourneyRunSave.State.class);
+        CardCrawlGame.mode = "CHAR_SELECT";
+        Regression022.set(ui, "mode", Overlay.Mode.SETTINGS);
+        OverlayTests.use(ui); OverlayTests.clickLabel("学习模式");
+        check(ui.storage.gameMode() == GameMode.LEARNING, "outside the run the right position cycles to learning");
+        CardCrawlGame.loadingSave = true;
+        ((PreStartGameSubscriber)BaseMod.subscriber).receivePreStartGame();
+        ui.journey.run.onLoad(save);
+        CardCrawlGame.loadingSave = false;
+        CardCrawlGame.mode = "GAMEPLAY";
+        VocabularySpire.beforeUpdate();
+        check(ui.journey.vanilla() && !ui.selectingScope(), "continued vanilla save beats next-run preference");
+        VocabularySpire.runEnded("失败或放弃");
+        check(ui.journey.run.state().reportAsked && !ui.journey.run.state().missedWords.isEmpty(),
+            "vanilla ends with the vocabulary report");
+    }
+
+    private static void legacyModeMigration(Path directory) throws Exception {
+        Path settings = directory.resolve("settings.properties");
+        check(new Storage(directory.toFile()).gameMode() == GameMode.LEARNING,
+            "new settings default to learning");
+        Files.write(settings, java.util.Collections.singletonList("reviewMode=true"));
+        Storage legacy = new Storage(directory.toFile());
+        check(legacy.gameMode() == GameMode.REVIEW, "old rapid-study setting migrates to review");
+        legacy.save();
+        check(new Storage(directory.toFile()).gameMode() == GameMode.REVIEW,
+            "migrated mode survives restart");
+        Files.write(settings, java.util.Collections.singletonList("reviewMode=false"));
+        check(new Storage(directory.toFile()).gameMode() == GameMode.LEARNING,
+            "old disabled rapid-study setting migrates to learning");
+    }
+
+    private static void regularModeSwitch(Overlay ui) throws Exception {
+        CardCrawlGame.mode = "CHAR_SELECT";
+        ui.storage.gameMode(GameMode.LEARNING);
+        ((PreStartGameSubscriber)BaseMod.subscriber).receivePreStartGame();
+        AbstractDungeon.player = new Player();
+        CardCrawlGame.mode = "GAMEPLAY";
+        ui.storage.reviewGuideSeen = true;
+        ui.resumeRun();
+        Regression022.set(ui, "mode", Overlay.Mode.SETTINGS);
+        OverlayTests.use(ui); OverlayTests.clickLabel("刷词模式");
+        check(ui.journey.run.gameMode() == GameMode.REVIEW && ui.progress().reviewMode(),
+            "learning switches to review immediately in a run");
+        OverlayTests.clickLabel("原版模式");
+        check(ui.journey.run.gameMode() == GameMode.REVIEW, "vanilla choice is blocked during a review run");
+        OverlayTests.use(ui); OverlayTests.clickLabel("学习模式");
+        check(ui.journey.run.gameMode() == GameMode.LEARNING && !ui.progress().reviewMode(),
+            "review returns directly to learning during a run");
+    }
+
+    private static void notebookGold(Overlay ui) throws Exception {
+        CardCrawlGame.mode = "CHAR_SELECT";
+        ((PreStartGameSubscriber)BaseMod.subscriber).receivePreStartGame();
+        Player player = new Player();
+        AbstractDungeon.player = player;
+        AbstractDungeon.actNum = 1;
+        AbstractDungeon.floorNum = 3;
+        AbstractDungeon.room = new com.megacrit.cardcrawl.rooms.EventRoom();
+        CardCrawlGame.mode = "GAMEPLAY";
+        ui.journey.prepareRoom();
+        ui.resumeRun();
+        NotebookController notebook = ui.notebook;
+        RootTenEvent event = new RootTenEvent();
+        JourneyRunSave.State before = ui.journey.run.onSave();
+        check(event.imageEventText.options.get(0).contains("获得20压岁钱"), "notebook choice shows the gold reward");
+        event.buttonEffect(0);
+        check(player.gold == 119 && player.hasRelic(NotebookRelic.ID) && notebook.charges() == 0,
+            "notebook grant awards exactly twenty gold and a zero-charge relic");
+        check(event.imageEventText.body.contains("获得了20压岁钱"), "result confirms the gold reward");
+        event.buttonEffect(0);
+        notebook.tick();
+        check(player.gold == 119, "repeated button and update do not award more gold");
+        JourneyRunSave.State after = ui.journey.run.onSave();
+        ui.journey.run.onLoad(after);
+        notebook.tick();
+        check(player.gold == 119, "native save containing the reward does not re-grant gold");
+        Player restored = new Player();
+        AbstractDungeon.player = restored;
+        ui.journey.run.onLoad(before);
+        notebook.tick();
+        notebook.tick();
+        check(restored.gold == 119 && restored.hasRelic(NotebookRelic.ID),
+            "stale native save recovers both journaled rewards once");
+    }
+
+    public static void main(String[] args) throws Exception {
+        Regression022.init();
+        Path directory = Files.createTempDirectory("vocabularyspire-vanilla-");
+        String previousDirectory = System.getProperty("user.dir");
+        try {
+            legacyModeMigration(directory.resolve("legacy-config"));
+            System.setProperty("user.dir", directory.toString());
+            Storage fixture = new Storage(directory.resolve("VocabularySpire").toFile());
+            fixture.installCourse(Regression022.course(23));
+            VocabularySpire.initialize();
+            ExamRewardType.VOCABULARY_SPIRE_EXAM = com.megacrit.cardcrawl.rewards.RewardItem.RewardType.VOCABULARY_SPIRE_EXAM;
+            ((PostInitializeSubscriber) BaseMod.subscriber).receivePostInitialize();
+            Overlay ui = (Overlay)get(get(null, "instance"), "overlay");
+            try {
+                ui.storage.guideSeen = true;
+                ui.storage.updateNoticeVersion = UpdateNotice.VERSION;
+                vanillaRun(ui);
+                regularModeSwitch(ui);
+                notebookGold(ui);
+            } finally {
+                ui.pronunciation.close();
+            }
+        } finally {
+            System.setProperty("user.dir", previousDirectory);
+            try (java.util.stream.Stream<Path> paths = Files.walk(directory)) {
+                for (Path path : (Iterable<Path>)paths.sorted(Comparator.reverseOrder())::iterator) Files.delete(path);
+            }
+        }
+        System.out.println("PASS: " + checks + " game-mode and notebook reward hook checks");
     }
     private static void actTransitions(Object instance, Overlay ui, PostUpdateSubscriber update, PostBattleSubscriber postBattle) throws Exception {
         ((PreStartGameSubscriber) BaseMod.subscriber).receivePreStartGame();

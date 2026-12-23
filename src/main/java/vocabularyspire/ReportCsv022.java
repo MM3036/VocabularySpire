@@ -19,11 +19,14 @@ final class ReportCsv022 {
         try{Constructor<StudyExport.Snapshot> c=StudyExport.Snapshot.class.getDeclaredConstructor(byte[].class,int.class,boolean.class);c.setAccessible(true);return c.newInstance(csv.getBytes(StandardCharsets.UTF_8),count,report);}catch(Exception e){throw new IllegalStateException(e);}
     }
     static StudyExport.Snapshot report(Course course,MasteryProgress progress,JourneyRunSave.State state,boolean missedOnly){
-        StringBuilder b=header();int count=0;
+        StringBuilder b=header();int count=0;Set<String> included=new HashSet<>();
         for(Chapter c:course.chapters)for(int i=0;i<c.words.size();i++){
-            String key=c.wordKey(i);long n=state.runFailures.containsKey(key)?state.runFailures.get(key):0;
+            String key=c.wordKey(i);included.add(key);long n=state.runFailures.containsKey(key)?state.runFailures.get(key):0;
             if(missedOnly&&state.reportOnlyFailures!=null&&state.reportOnlyFailures.containsKey(key))n+=state.reportOnlyFailures.get(key);
             if(!missedOnly||n>0){row(b,c.words.get(i),(int)Math.min(Integer.MAX_VALUE,n));count++;}
+        }
+        if(state.missedWords!=null)for(Map.Entry<String,String> miss:state.missedWords.entrySet()){
+            if(!included.contains(miss.getKey())&&state.misses(miss.getKey())>0){row(b,BoneDragonStore.decode(miss.getValue()),state.misses(miss.getKey()));count++;}
         }
         return snapshot(b.toString(),count,true);
     }

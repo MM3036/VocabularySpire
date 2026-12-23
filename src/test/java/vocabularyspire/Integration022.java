@@ -1,6 +1,9 @@
 package vocabularyspire;
 
 import com.google.gson.*;
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.Input;
+import com.badlogic.gdx.Application;
 import java.io.*;
 import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
@@ -121,18 +124,18 @@ final class Integration022 {
         try{
             journey.tick();ui.newRun();journey.selectScope(ids(a));
             check(journey.error()==null && ui.course().totalWords==2,"selected course locked during live run");
+            JourneyRunSave.State missed=run.copy();missed.runFailures.put(a.chapters.get(0).wordKey(0),1);run.commit(missed);
             Regression022.set(ui,"selectedPart",0);
             Regression022.call(ui,"removePart",new Class<?>[0]);
-            check(((Course)Regression022.field(ui,"catalog")).parts.size()==2,"in-use wordbook stays protected");
+            check(((Course)Regression022.field(ui,"catalog")).parts.size()==1 && ui.course().totalWords==0,"in-use wordbook is removed from the study queue");
+            check(run.state().selectedChapters.isEmpty(),"live removal saves the updated run selection");
             journey.endRun("测试结束");
             check(journey.error()==null && Regression022.field(ui,"scope")==null,"run end releases scope");
-            check(ui.course().totalWords==3,"session follows full catalog after release");
-            Regression022.call(ui,"removePart",new Class<?>[0]);
-            check(((Course)Regression022.field(ui,"catalog")).totalWords==1,"ended-run wordbook can be removed");
+            check(ui.course().totalWords==1,"session follows full catalog after release");
             journey.prepareRoom();check(Regression022.field(ui,"scope")==null,"later ensure cannot relock ended run");
             Course captured=(Course)Regression022.call(ui,"runCourse022",new Class<?>[0]);
-            check(captured.totalWords==2 && flat(captured).get(0).english.equals("alpha"),"captured run report survives wordbook deletion");
-            check(StudyExport.report(captured,ui.progress(),run.state(),false).wordCount()==2,"report retains selected-run word count");
+            check(RunWordSummary.collect(captured,run.state()).get(0).english.equals("alpha"),"captured wrong word survives wordbook deletion");
+            check(StudyExport.report(captured,ui.progress(),run.state(),false).wordCount()==1,"report retains removed wrong words");
             String summary=(String)Regression022.call(ui,"summarizeRunWords",new Class<?>[0]);
             check(!summary.contains("失败"),"ended-run summary remains safe after deletion");
             ui.newRun();check(Regression022.field(ui,"endedCourse022")==null,"new run clears captured report course");
@@ -140,6 +143,137 @@ final class Integration022 {
         System.out.println("PASS SCOPE: live lock/terminal release/report after deletion");
     }
     private static File journal(File directory,JourneyRunSave.State s){return new File(directory,"journey-"+s.runId+".json.journal");}
+    private static void collections(Path root)throws Exception {
+        Course first=Course.single("第一轮",WordLists.parse("alpha,甲\nbeta,乙\n"));
+        Course catalog=first.append(Course.single("第二轮",WordLists.parse("gamma,丙\n")),"第二轮");
+        Storage storage=store(root.resolve("collections"),catalog);
+        Overlay ui=new Overlay(storage,catalog,null,false);
+        JourneyRunSave run=new JourneyRunSave();JourneyTests.Game game=new JourneyTests.Game();
+        JourneyController journey=new JourneyController(ui,run,game,new Random(8),true);
+        String key=first.chapters.get(0).wordKey(0);
+        try {
+            journey.tick();ui.newRun();journey.selectScope(ids(catalog));
+            Regression022.set(ui,"selectedPart",1);
+            Regression022.call(ui,"movePart",new Class<?>[]{int.class},-1);
+            check(ui.course().chapters.get(0).words.get(0).english.equals("gamma"),"live ordering changes active chapter sequence");
+            check(storage.loadCourse().parts.get(0).name.equals("第二轮"),"ordering persists in catalog");
+            Regression022.set(ui,"selectedPart",1);
+            ui.progress().answer(key,false);ui.progress().answer(key,true);storage.saveProgress(ui.progress());
+            Regression022.call(ui,"archivePart",new Class<?>[]{boolean.class},false);
+            check(storage.loadWarehouse().parts.size()==1&&ui.course().parts.size()==2,"copy keeps active book and saves warehouse copy");
+            Regression022.call(ui,"archivePart",new Class<?>[]{boolean.class},true);
+            check(storage.loadWarehouse().parts.size()==1&&ui.course().parts.size()==1,"move archives without duplicate and removes live study book");
+            Regression022.call(ui,"openWarehouse",new Class<?>[0]);
+            check(new Storage(storage.directory).warehouseGuideSeen,"first warehouse guidance persists");
+            Regression022.set(ui,"warehouseSelection",0);
+            CoursePart saved=storage.loadWarehouse().parts.get(0);
+            warehouseRename(ui, storage, saved);
+            Regression022.call(ui,"restoreWarehousePart",new Class<?>[0]);
+            check(ui.course().parts.size()==2&&ui.course().parts.get(1).name.equals("归档名称"),"restore includes archived book in current queue");
+            check(ui.progress().get(key).forgotten==1&&ui.progress().get(key).streak==0&&!ui.progress().get(key).reviewSeen,"restore resets learning without losing errors");
+            check(storage.loadProgress().get(key).forgotten==1&&storage.loadProgress().get(key).streak==0,"restored history persists");
+            Course warehouse=storage.loadWarehouse();
+            WordbookExport exported=WordbookExport.write(storage.directory,warehouse,Collections.singleton(saved.id)).get(0);
+            check(identities(flat(CourseIO.read(exported.file))).equals(identities(flat(first))),"warehouse export supports ordinary wordbook import");
+            Regression022.call(ui,"deleteWarehousePart",new Class<?>[0]);
+            check(new Storage(storage.directory).loadWarehouse().parts.isEmpty()&&storage.loadCourse().parts.size()==2,"warehouse deletion persists independently");
+        } finally {ui.pronunciation.close();}
+
+        Storage dragonStorage=new Storage(root.resolve("dragon").toFile());
+        BoneDragonStore dragon=dragonStorage.boneDragon();
+        JourneyRunSave.State run1=new JourneyRunSave.State();
+        run1.missedWords.put("a","Alpha\0甲");run1.missedWords.put("b","alpha\0甲");
+        run1.runFailures.put("a",4);dragon.observe(run1);
+        check(dragon.entries().isEmpty(),"four wrong answers do not collect");
+        run1.reportOnlyFailures.put("b",1);dragon.observe(run1);
+        check(dragon.entries().size()==1&&dragon.entries().get(0).errors==5,"fifth error including exam and duplicate identity collects once");
+        dragon.observe(run1);check(dragon.entries().get(0).errors==5,"replaying the same state does not recount");
+        JourneyRunSave.State run2=new JourneyRunSave.State();run2.missedWords.put("c","ALPHA\0甲");run2.runFailures.put("c",4);dragon.observe(run2);
+        check(dragon.entries().get(0).errors==5,"next run must independently meet threshold");
+        run2.runFailures.put("c",5);dragon.observe(run2);
+        check(dragon.entries().get(0).errors==10,"qualified runs accumulate errors across runs");
+        dragon=new Storage(dragonStorage.directory).boneDragon();dragon.observe(run1);dragon.observe(run2);
+        check(dragon.entries().size()==1&&dragon.entries().get(0).errors==10,"reload preserves collection and deduplication");
+        dragon.remove(dragon.entries().get(0));dragon.observe(run2);
+        check(dragon.entries().isEmpty(),"deletion cannot resurface on unchanged state");
+        run2.runFailures.put("c",6);dragon.observe(run2);
+        check(dragon.entries().get(0).errors==6,"next wrong answer can collect a deleted word again");
+        run2.missedWords.put("different","alpha\0乙");run2.runFailures.put("different",7);
+        for(int i=0;i<39;i++){run2.missedWords.put("word"+i,"word"+i+"\0释义");run2.runFailures.put("word"+i,5);}
+        dragon.observe(run2);List<BoneDragonStore.Entry> entries=dragon.entries();
+        check(entries.size()==41&&entries.get(0).meaning.equals("乙")&&entries.get(0).errors==7,"different definitions stay separate and entries sort by errors");
+        Course setup=Course.single("测试",WordLists.parse("test,测试\n"));dragonStorage.installCourse(setup);
+        Overlay dragonUi=new Overlay(new Storage(dragonStorage.directory),setup,null,false);
+        try {
+            Regression022.call(dragonUi,"openDragon",new Class<?>[0]);
+            Regression022.call(dragonUi,"exportDragon",new Class<?>[]{boolean.class},false);
+            WordbookExport file=(WordbookExport)Regression022.field(dragonUi,"wordbookExport");
+            Course imported=CourseIO.read(file.file);
+            check(imported.chapters.size()==3&&imported.chapters.get(0).words.size()==20&&imported.chapters.get(2).words.size()==1,"dragon file export uses twenty-word groups");
+            Regression022.call(dragonUi,"exportDragon",new Class<?>[]{boolean.class},true);
+            Course active=dragonUi.course();CoursePart book=active.parts.get(active.parts.size()-1);
+            check(book.totalWords==41&&book.chapters.size()==3,"dragon export adds all sorted words to study queue in twenty-word groups");
+        } finally {dragonUi.pronunciation.close();}
+        System.out.println("PASS COLLECTIONS: live order, warehouse operations, dragon threshold/dedupe/reload/deletion/grouped exports");
+    }
+
+    private static void warehouseRename(Overlay ui, Storage storage, CoursePart saved) throws Exception {
+        CoursePart other = Course.single("其他词表", WordLists.parse("delta,丁\n")).parts.get(0);
+        Course warehouse = storage.loadWarehouse();
+        Course twoBooks = Course.fromParts(Arrays.asList(saved, other), warehouse.legacyFingerprint);
+        storage.saveWarehouse(twoBooks);
+        Regression022.set(ui, "warehouse", twoBooks);
+        Regression022.set(ui, "mode", Overlay.Mode.WAREHOUSE_BOOK);
+        Input originalInput = Gdx.input;
+        Application originalApp = Gdx.app;
+        List<Runnable> renderQueue = new ArrayList<>();
+        Input.TextInputListener[] captured = {null};
+        try {
+            Gdx.app = (Application)Proxy.newProxyInstance(Application.class.getClassLoader(), new Class<?>[]{Application.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("postRunnable")) {
+                        renderQueue.add((Runnable)args[0]);
+                        return null;
+                    }
+                    return method.invoke(originalApp, args);
+                });
+            Gdx.input = (Input)Proxy.newProxyInstance(Input.class.getClassLoader(), new Class<?>[]{Input.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("getTextInput")) {
+                        check(args[2].equals(saved.name), "rename input prefills current book name");
+                        captured[0] = (Input.TextInputListener)args[0];
+                    }
+                    return null;
+                });
+            Regression022.call(ui, "layoutCollections", new Class<?>[0]);
+            for (Object button : (List<?>)Regression022.field(ui, "buttons")) {
+                if ("重命名".equals(Regression022.field(button, "label"))) {
+                    ((Runnable)Regression022.field(button, "run")).run();
+                    break;
+                }
+            }
+            check(captured[0] != null, "warehouse button opens platform text input");
+            captured[0].canceled();
+            renderQueue.remove(0).run();
+            check(storage.loadWarehouse().parts.get(0).name.equals(saved.name), "cancel keeps the original name");
+            Regression022.call(ui, "renameWarehousePart", new Class<?>[0]);
+            captured[0].input("归档名称");
+            Regression022.set(ui, "warehouseSelection", 1);
+            renderQueue.remove(0).run();
+            Course renamed = new Storage(storage.directory).loadWarehouse();
+            check(renamed.parts.get(0).id.equals(saved.id) && renamed.parts.get(0).name.equals("归档名称"),
+                "confirmation saves the originally opened book by ID after selection changes");
+            check(renamed.parts.get(1).name.equals(other.name)
+                && Regression022.field(ui, "warehouseSelection").equals(1), "confirm leaves the other book selected and unmodified");
+            Course single = Course.fromParts(Collections.singletonList(renamed.parts.get(0)), warehouse.legacyFingerprint);
+            storage.saveWarehouse(single);
+            Regression022.set(ui, "warehouse", single);
+            Regression022.set(ui, "warehouseSelection", 0);
+        } finally {
+            Gdx.input = originalInput;
+            Gdx.app = originalApp;
+        }
+    }
     private static void journal(Path root)throws Exception{
         Path directory=Files.createDirectory(root.resolve("journal"));JourneyRunSave run=new JourneyRunSave();run.directory(directory.toFile());
         run.bind(new Object(),"journal022");JourneyRunSave.State initial=run.copy();initial.initialized=true;run.commit(initial);
@@ -190,7 +324,7 @@ final class Integration022 {
     }
     static void run()throws Exception{
         Path root=Files.createTempDirectory("vocabularyspire-integration022-");
-        csv(root);history(root);scope(root);journal(root);
+        csv(root);history(root);scope(root);collections(root);journal(root);
         System.out.println("PASS: "+checks+" integration checks; fixtures="+root);
     }
 }

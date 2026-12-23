@@ -13,10 +13,13 @@ import basemod.interfaces.PostCreateStartingRelicsSubscriber;
 import basemod.interfaces.PostInitializeSubscriber;
 import basemod.interfaces.PostUpdateSubscriber;
 import basemod.interfaces.PreStartGameSubscriber;
+import basemod.patches.com.megacrit.cardcrawl.saveAndContinue.SaveFile.ModSaves;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.evacipated.cardcrawl.modthespire.lib.SpireInitializer;
+import com.google.gson.JsonElement;
 import com.megacrit.cardcrawl.cards.AbstractCard;
 import com.megacrit.cardcrawl.characters.AbstractPlayer.PlayerClass;
+import com.megacrit.cardcrawl.core.CardCrawlGame;
 import com.megacrit.cardcrawl.localization.RelicStrings;
 import com.megacrit.cardcrawl.rooms.AbstractRoom;
 import java.io.File;
@@ -25,6 +28,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 
 @SpireInitializer
@@ -68,6 +72,44 @@ public final class VocabularySpire
    private RiverRealmController riverRealm;
    private boolean realmSelection;
    private long scopeLoadGeneration;
+
+   static boolean inRun() {
+      if (instance == null || instance.gameMode == null) return false;
+      try {
+         String mode = String.valueOf(instance.gameMode.get(null));
+         return "GAMEPLAY".equals(mode) || "DUNGEON_TRANSITION".equals(mode);
+      } catch (IllegalAccessException error) {
+         return false;
+      }
+   }
+
+   static boolean gameplayExtrasEnabled() {
+      return instance == null || instance.journeyRun.gameMode() != GameMode.VANILLA;
+   }
+
+   static void relicAcquired(String name) {
+      if (instance != null && instance.overlay != null && !CardCrawlGame.loadingSave) {
+         instance.overlay.enqueueRelicNotice(name);
+      }
+   }
+
+   private GameMode startingMode() {
+      if (this.overlay == null) return GameMode.LEARNING;
+      if (!CardCrawlGame.loadingSave) return this.overlay.storage.gameMode();
+      if (CardCrawlGame.saveFile != null) {
+         Map<String, JsonElement> saves = ModSaves.modSaves.get(CardCrawlGame.saveFile);
+         JsonElement saved = saves == null ? null : saves.get(JourneyRunSave.SAVE_KEY);
+         if (saved != null && saved.isJsonObject()) {
+            JsonElement mode = saved.getAsJsonObject().get("gameMode");
+            if (mode != null && mode.isJsonPrimitive()) {
+               for (GameMode value : GameMode.values()) {
+                  if (value.name().equals(mode.getAsString())) return value;
+               }
+            }
+         }
+      }
+      return this.overlay.storage.legacyGameMode();
+   }
 
    public static void initialize() throws Exception {
       if (instance == null) {
@@ -184,6 +226,8 @@ public final class VocabularySpire
 
             this.showUpdateNoticeIfNeeded();
 
+            if (!gameplayExtrasEnabled()) return;
+
             if (this.notebook != null) {
                this.notebook.tick();
             }
@@ -233,6 +277,7 @@ public final class VocabularySpire
 
    @Override
    public void receivePreStartGame() {
+      if (this.overlay != null) this.overlay.clearRelicNotices();
       this.lastRoom = null;
       this.pendingBattle = null;
       this.realmSelection = false;
@@ -261,6 +306,7 @@ public final class VocabularySpire
       } else {
          this.journeyRun.reset();
       }
+      this.journeyRun.state().gameMode = this.startingMode();
 
       if (this.challenge != null) {
          this.challenge.reset();
@@ -281,6 +327,7 @@ public final class VocabularySpire
 
    @Override
    public void receivePostCreateStartingRelics(PlayerClass var1, ArrayList<String> var2) {
+      if (!gameplayExtrasEnabled()) return;
       boolean hasLearningRelic = false;
       boolean hasStarEye = false;
       for (String var3 : var2) {
@@ -312,6 +359,10 @@ public final class VocabularySpire
    }
 
    private void prepareBattle(AbstractRoom room) {
+      if (!gameplayExtrasEnabled()) {
+         this.pendingBattle = null;
+         return;
+      }
       if (room == null || this.enemyPressure.tracks(room) || this.overlay.selectingScope()
             || this.journey.terminal() || this.journey.ownsFlow() || this.challenge.ownsFlow()
             || this.riverRealm.ownsFlow()) return;
@@ -340,7 +391,7 @@ public final class VocabularySpire
    }
 
    public static void enterRealm() {
-      if (instance != null && !instance.failed && instance.riverRealm != null) {
+      if (gameplayExtrasEnabled() && instance != null && !instance.failed && instance.riverRealm != null) {
          instance.realmSelection = true;
          instance.riverRealm.enterRealm();
       }
@@ -353,7 +404,8 @@ public final class VocabularySpire
    }
 
    public static RootTenEvent scheduledNotebookEvent() {
-      return instance != null && !instance.failed && instance.notebook != null ? instance.notebook.scheduledEvent() : null;
+      return gameplayExtrasEnabled() && instance != null && !instance.failed && instance.notebook != null
+         ? instance.notebook.scheduledEvent() : null;
    }
 
    public static void attachNotebookEvent(RootTenEvent var0) {
@@ -373,6 +425,10 @@ public final class VocabularySpire
    @Override
    public void receivePostBattle(AbstractRoom var1) {
       if (!this.failed && this.exams != null) {
+         if (!gameplayExtrasEnabled()) {
+            this.journey.heartVictory();
+            return;
+         }
          if (this.notebook != null) {
             this.notebook.postBattle(var1);
          }
@@ -408,7 +464,7 @@ public final class VocabularySpire
    }
 
    static boolean beginExam(String var0) {
-      return instance != null
+      return gameplayExtrasEnabled() && instance != null
          && instance.exams != null
          && !instance.journey.terminal()
          && (instance.challenge == null || !instance.challenge.ownsFlow())
@@ -442,7 +498,7 @@ public final class VocabularySpire
    }
 
    public static boolean interceptPlayerDeath(Object var0) {
-      if (instance != null && instance.journey != null && !instance.failed) {
+      if (gameplayExtrasEnabled() && instance != null && instance.journey != null && !instance.failed) {
          try {
             return instance.player.get(null) == var0 && instance.journey.interceptDeath();
          } catch (Exception var2) {
@@ -455,7 +511,7 @@ public final class VocabularySpire
    }
 
    public static boolean holdPlayerDamage(Object var0) {
-      if (instance != null && instance.journey != null && instance.journey.death() != null) {
+      if (gameplayExtrasEnabled() && instance != null && instance.journey != null && instance.journey.death() != null) {
          try {
             return instance.player.get(null) == var0 && instance.journey.death().active();
          } catch (Exception var1) {
@@ -485,7 +541,8 @@ public final class VocabularySpire
    }
 
    public static boolean cardLimitReached(Object var0) {
-      return instance != null && !instance.failed && instance.enemyPressure != null && instance.enemyPressure.cardLimitReached(var0);
+      return gameplayExtrasEnabled() && instance != null && !instance.failed && instance.enemyPressure != null
+         && instance.enemyPressure.cardLimitReached(var0);
    }
 
    private void fail(String var1, Throwable var2) {
@@ -525,7 +582,8 @@ public final class VocabularySpire
          this.lesson = new LessonController(this.overlay, this.journeyRun, new NativeLessonGame(var3), new Random(), false);
          this.notebook = new NotebookController(this.overlay, this.journeyRun, var3, new Random());
          this.enemyPressure = new EnemyPressure(this.overlay);
-         BaseMod.addEvent(new Builder("VocabularySpire:CrazyLesson", VocabularyLessonEvent.class).create());
+         BaseMod.addEvent(new Builder("VocabularySpire:CrazyLesson", VocabularyLessonEvent.class)
+            .spawnCondition(VocabularySpire::gameplayExtrasEnabled).create());
          Class var4 = Class.forName("com.megacrit.cardcrawl.helpers.input.InputHelper");
          this.inputFirst = var4.getMethod("updateFirst");
          this.inputLast = var4.getMethod("updateLast");
@@ -633,6 +691,17 @@ public final class VocabularySpire
                }
 
                instance.journey.tick();
+
+               if (!gameplayExtrasEnabled()) {
+                  instance.checkRoom();
+                  instance.rooms.tick();
+                  boolean consumed = instance.overlay.tick();
+                  if (consumed) {
+                     instance.inputFirst.invoke(null);
+                     instance.inputLast.invoke(null);
+                  }
+                  return consumed;
+               }
 
                if (!instance.journey.ownsFlow() && !instance.journey.terminal()) {
                   instance.riverRealm.tick();

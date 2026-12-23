@@ -59,13 +59,15 @@ public final class GuideUi025 {
         check(GuideContent025.BODIES[6].contains("至少")&&GuideContent025.BODIES[6].contains("2次"),"cross-act guide explains the pressure threshold");
         check(GuideContent025.BODIES[7].contains("答对")&&GuideContent025.BODIES[7].contains("答错"),"pressure guide distinguishes clearing and retaining pressure");
         check(GuideContent025.BODIES[10].contains("恩？刘晓燕")&&GuideContent025.BODIES[10].contains("我是佩奇"),"guide retains the revival-event wording");
-        check(GuideContent025.BODIES[12].contains("CSV")&&GuideContent025.BODIES[12].contains("ZIP"),"guide lists supported import formats");
-        check(GuideContent025.BODIES[13].contains("错误数")&&GuideContent025.TIPS[13].contains("不改变导入单词"),"export report remains directly re-importable");
+        check(GuideContent025.BODIES[13].contains("CSV")&&GuideContent025.BODIES[13].contains("ZIP"),"guide lists supported import formats");
+        check(GuideContent025.BODIES[14].contains("错误数")&&GuideContent025.TIPS[14].contains("不改变导入单词"),"export report remains directly re-importable");
+        check(GuideContent025.table(11)[4][4].equals("1") && GuideContent025.table(4)[4][1].equals("8张"),"guide shows base powers and turn limit tables");
+        check(GuideContent025.table(15).length==4 && GuideContent025.summaryComparison(15).length==4 && GuideContent025.BODIES[5].contains("上限+8"),"wrong-word summary, comparison and complete pressure rules");
         ui.storage.nightTheme=true;
         String night=render(ui,"guide-night-"+width+"x"+height);
         check(!day.equals(night),"night theme changes guide colors "+width+"x"+height);
         Revival024.click(ui,input,"报告导出");
-        check((Integer)Regression022.field(ui,"guidePage")==13,"night guide topic click still works");
+        check((Integer)Regression022.field(ui,"guidePage")==14,"night guide topic click still works");
         Revival024.click(ui,input,"返回学习设置");
         check(Regression022.field(ui,"mode")==Overlay.Mode.SETTINGS,"return button restores settings context");
         ui.pronunciation.close();
@@ -84,7 +86,7 @@ public final class GuideUi025 {
 
     public static void main(String[] args)throws Exception {
         Regression022.init();
-        check(GuideContent025.TITLES.length==15&&GuideContent025.BODIES.length==15&&GuideContent025.TIPS.length==15,"all directory entries have matching descriptions");
+        check(GuideContent025.TITLES.length==17&&GuideContent025.BODIES.length==17&&GuideContent025.TIPS.length==17,"all directory entries have matching descriptions");
         viewport(false,1920,1080);returnContexts(false,1920,1080);
         viewport(false,1366,768);
         viewport(true,1280,720);returnContexts(true,1280,720);

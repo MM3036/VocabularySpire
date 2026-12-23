@@ -115,6 +115,12 @@ public final class Overlay {
    private MasterySession session;
    private Course catalog;
    private Set<String> scope;
+   private Course warehouse;
+   private int warehousePage, warehouseSelection, dragonPage;
+   private boolean warehouseRenamePending;
+   private List<BoneDragonStore.Entry> dragonEntries = Collections.emptyList();
+   private Texture dragonTexture;
+   private Overlay.Mode warehouseBack = Overlay.Mode.PARTS;
    private CoursePart nextRunBook;
    private int pendingBatchSize;
    private Overlay.Mode screeningMethodBack;
@@ -141,6 +147,36 @@ public final class Overlay {
    private Overlay.Mode mode = Overlay.Mode.HIDDEN;
    boolean suspended;
    String notice = "";
+   private final java.util.ArrayDeque<String> relicNotices = new java.util.ArrayDeque<>();
+   private String activeRelicNotice;
+   private long relicNoticeUntil;
+
+   void enqueueRelicNotice(String name) {
+      relicNotices.addLast(name);
+   }
+
+   void clearRelicNotices() {
+      relicNotices.clear();
+      activeRelicNotice = null;
+      relicNoticeUntil = 0;
+   }
+
+   private void drawRelicNotice(SpriteBatch batch) {
+      if (!VocabularySpire.inRun()) return;
+      long now = System.nanoTime();
+      if (now >= relicNoticeUntil) {
+         activeRelicNotice = relicNotices.pollFirst();
+         if (activeRelicNotice != null) relicNoticeUntil = now + 3_500_000_000L;
+      }
+      if (activeRelicNotice == null) return;
+      float w = 600.0F * scale, h = 58.0F * scale;
+      float x = (width - w) / 2.0F, y = height - 84.0F * scale;
+      rounded(batch, x, y, w, h, 12.0F * scale, palette.BRASS);
+      rounded(batch, x + 2.0F * scale, y + 2.0F * scale, w - 4.0F * scale, h - 4.0F * scale,
+         10.0F * scale, palette.COVER);
+      centered(batch, "获得遗物 · " + activeRelicNotice, x + 12.0F * scale, y + h / 2.0F,
+         w - 24.0F * scale, 0.96F, palette.ON_COVER);
+   }
    private Word current;
    private String reason = "";
    private String message = "";
@@ -267,7 +303,7 @@ public final class Overlay {
       this.catalog = var2;
       this.pronunciation = new Pronunciation(var1.directory);
       this.progress = var1.loadProgress();
-      this.progress.reviewMode(var1.reviewMode);
+      this.progress.reviewMode(var1.gameMode() == GameMode.REVIEW);
       this.session = new MasterySession(var2, this.progress, new Random());
       Class var5 = Class.forName("com.megacrit.cardcrawl.helpers.FontHelper");
       this.font = (BitmapFont)var5.getField("tipBodyFont").get(null);
@@ -285,7 +321,7 @@ public final class Overlay {
          var7.fill();
          this.pixel = new Texture(var7);
          var7.dispose();
-         if (var1.reviewMode && !var1.reviewGuideSeen) {
+         if (var1.gameMode() == GameMode.REVIEW && !var1.reviewGuideSeen) {
             this.change(Overlay.Mode.REVIEW_GUIDE);
          }
       }
@@ -553,7 +589,8 @@ public final class Overlay {
          this.change(Overlay.Mode.ROOM_CHOICE);
       } else if ("RESULT".equals(var1.stage)) {
          this.showMessage(
-            "挑战完成 " + var1.target() + "/" + var1.target() + "\n错误 " + var1.mistakes() + " 个 · 扣除 " + var1.hpLoss() + " 点生命",
+            "挑战完成 " + var1.target() + "/" + var1.target() + "\n错误 " + var1.mistakes() + " 个"
+               + (this.vanilla() ? "" : " · 扣除 " + var1.hpLoss() + " 点生命"),
             Patch022.action(this, "closeRoomResult022")
          );
       } else if ("QUESTIONS".equals(var1.stage) && var1.current != null) {
@@ -750,7 +787,7 @@ public final class Overlay {
    }
 
    void creditNotebook(JourneyRunSave.State var1, String var2) throws Exception {
-      if (this.notebook != null) {
+      if (!this.vanilla() && this.notebook != null) {
          this.notebook.credit(var1, var2);
       }
    }
@@ -814,7 +851,9 @@ public final class Overlay {
       this.reportExport = true;
       this.wordbookExport = null;
       this.screeningExport = this.reviewExport = false;
-      this.beginExport(StudyExport.report(this.runCourse022(), this.progress, this.journey.run.state(), this.storage.reviewMode), null);
+      GameMode reportMode = this.journey.run.gameMode();
+      this.beginExport(StudyExport.report(this.runCourse022(), this.progress, this.journey.run.state(),
+         reportMode == null ? this.progress.reviewMode() : reportMode == GameMode.REVIEW), null);
       this.retryReportExport();
    }
 
@@ -1039,12 +1078,18 @@ public final class Overlay {
       this.recognitionThisRoom = false;
       this.challengeReturnMode = this.journeyReturnMode = this.lessonReturnMode = this.riverReturnMode = Overlay.Mode.HIDDEN;
       this.scope = null;
+      this.syncGameMode(this.journey == null ? this.storage.gameMode() : this.journey.run.gameMode());
       this.session = new MasterySession(this.catalog, this.progress, new Random());
       this.selectedScope.clear();
       this.nextRunBook = null;
 
       try { this.storage.saveNextRunBook(null); }
       catch (IOException ignored) { }
+
+      if (this.journey != null && this.journey.vanilla()) {
+         this.resumeRun();
+         return;
+      }
 
       this.lastScope.clear();
       try {
@@ -1060,7 +1105,7 @@ public final class Overlay {
       this.selectedScope.addAll(this.lastScope);
       this.scopeProgress.clear();
       for (Chapter chapter : this.catalog.chapters) {
-         this.scopeProgress.put(chapter.id, this.progress.chapterProgress(chapter, this.storage.reviewMode));
+         this.scopeProgress.put(chapter.id, this.progress.chapterProgress(chapter, this.progress.reviewMode()));
       }
 
       this.scopePart = null;
@@ -1133,25 +1178,57 @@ public final class Overlay {
       }
    }
 
-   private void toggleReviewMode() {
-      this.setReviewMode(!this.storage.reviewMode);
+   private GameMode gameMode() {
+      if (!VocabularySpire.inRun() || this.journey == null) return this.storage.gameMode();
+      GameMode mode = this.journey.run.gameMode();
+      return mode == null ? this.storage.legacyGameMode() : mode;
    }
 
-   private void setReviewMode(boolean var1) {
-      this.storage.reviewMode = var1;
-      this.storage.save();
-      this.progress.reviewMode(this.storage.reviewMode);
+   private boolean vanilla() {
+      return this.gameMode() == GameMode.VANILLA;
+   }
+
+   void syncGameMode(GameMode mode) {
+      boolean review = (mode == null ? this.storage.legacyGameMode() : mode) == GameMode.REVIEW;
+      if (review != this.progress.reviewMode()) {
+         this.progress.reviewMode(review);
+         this.refreshLearning();
+      }
+   }
+
+   private void selectGameMode(GameMode next) {
+      boolean inRun = VocabularySpire.inRun();
+      GameMode currentMode = this.gameMode();
+      if (currentMode == next || (inRun && (currentMode == GameMode.VANILLA || next == GameMode.VANILLA))) return;
+      if (inRun && this.journey != null) {
+         try {
+            this.journey.gameMode(next);
+         } catch (IOException error) {
+            this.showMessage("游戏模式保存失败：" + error.getMessage(), () -> this.change(Overlay.Mode.SETTINGS));
+            return;
+         }
+      }
+      if (!inRun || this.storage.gameMode() != GameMode.VANILLA) {
+         this.storage.gameMode(next);
+         this.storage.save();
+      }
+      this.syncGameMode(next);
       this.queue.clear();
       this.current = null;
       this.roomChallenge.clear();
       this.completedReviews.clear();
       this.refreshLearning();
-      if (this.journey != null) {
+      if (inRun && this.journey != null) {
          this.journey.courseChanged();
       }
 
-      this.notice = this.storage.reviewMode ? "急速刷词已开启 · 每词检测一次 · 报告仅错词" : "普通学习已开启 · 连续记住三次掌握";
-      if (this.mode == Overlay.Mode.SETTINGS && this.storage.reviewMode && !this.storage.reviewGuideSeen) {
+      this.notice = next.label;
+      if (next == GameMode.VANILLA && !this.storage.vanillaGuideSeen) {
+         this.storage.vanillaGuideSeen = true;
+         this.storage.save();
+         this.showMessage("原版模式使用《杀戮尖塔》的原版玩法，保留进房挑战、出牌查词和词表工具。\n答题只记录学习进度与错词，游戏数值按原版规则结算。",
+            () -> this.change(Overlay.Mode.SETTINGS));
+      } else if (next == GameMode.REVIEW && !this.storage.reviewGuideSeen) {
          this.change(Overlay.Mode.REVIEW_GUIDE);
       }
    }
@@ -1466,8 +1543,16 @@ public final class Overlay {
                   this.pauseReviews();
                } else if (this.mode == Overlay.Mode.WORDS || this.mode == Overlay.Mode.RESET) {
                   this.change(Overlay.Mode.CHAPTERS);
-               } else if (this.mode == Overlay.Mode.PART_REMOVE) {
+               } else if (this.mode == Overlay.Mode.PART_REMOVE || this.mode == Overlay.Mode.ARCHIVE_PART) {
                   this.change(Overlay.Mode.CHAPTERS);
+               } else if (this.mode == Overlay.Mode.WAREHOUSE_BOOK) {
+                  this.change(Overlay.Mode.WAREHOUSE);
+               } else if (this.mode == Overlay.Mode.WAREHOUSE_DELETE) {
+                  this.change(Overlay.Mode.WAREHOUSE_BOOK);
+               } else if (this.mode == Overlay.Mode.WAREHOUSE) {
+                  this.change(this.warehouseBack);
+               } else if (this.mode == Overlay.Mode.DRAGON) {
+                  this.change(Overlay.Mode.SETTINGS);
                } else if (this.mode == Overlay.Mode.BROWSER || this.mode == Overlay.Mode.EXPORT_CHOICE) {
                   this.change(Overlay.Mode.TRANSFER);
                } else if (this.mode == Overlay.Mode.EXPORT_BOOKS || this.mode == Overlay.Mode.EXPORTED_BOOKS) {
@@ -1760,7 +1845,7 @@ public final class Overlay {
    private void layout() {
       this.buttons.clear();
       this.hudButton = null;
-      if ((this.mode == Overlay.Mode.CHAPTERS || this.mode == Overlay.Mode.WORDS || this.mode == Overlay.Mode.RESET || this.mode == Overlay.Mode.PART_REMOVE)
+      if ((this.mode == Overlay.Mode.CHAPTERS || this.mode == Overlay.Mode.WORDS || this.mode == Overlay.Mode.RESET || this.mode == Overlay.Mode.PART_REMOVE || this.mode == Overlay.Mode.ARCHIVE_PART)
          && this.catalog.parts.isEmpty()) {
          this.change(Overlay.Mode.PARTS);
       }
@@ -2051,7 +2136,7 @@ public final class Overlay {
             );
          } else {
             if (this.session.finished() && this.session.course.totalWords > 0) {
-               this.button(this.storage.reviewMode ? "导出错词记录（CSV）" : "导出完整学习记录（错误最多在前）", -400.0F, -205.0F, 800.0F, 65.0F, this::exportStudy);
+               this.button(this.progress.reviewMode() ? "导出错词记录（CSV）" : "导出完整学习记录（错误最多在前）", -400.0F, -205.0F, 800.0F, 65.0F, this::exportStudy);
             }
 
             this.button("继续", -250.0F, -305.0F, 500.0F, 75.0F, this::continueMessage);
@@ -2068,7 +2153,9 @@ public final class Overlay {
          int var31 = this.progress.reviewMode() ? Math.min(var30, this.studyRemaining()) : var30;
          this.button("开始 " + var31 + " 题", -420.0F, -130.0F, 840.0F, 100.0F, () -> this.startRoomChallenge(this.storage.roomBaseQuestions)).enabled = var31 > 0;
          if (this.rooms != null && this.rooms.canAdd()) {
-            this.button((var29 ? "已主动追加 +5" : "主动追加 +5") + " · 本局已完成 " + this.rooms.extraReviews() + " 次", -420.0F, 10.0F, 840.0F, 80.0F, this.rooms::addFive).enabled = !var29;
+            String extra = var29 ? "已主动追加 +5" : "主动追加 +5";
+            if (!this.vanilla()) extra += " · 本局已完成 " + this.rooms.extraReviews() + " 次";
+            this.button(extra, -420.0F, 10.0F, 840.0F, 80.0F, this.rooms::addFive).enabled = !var29;
          } else if (this.rooms != null && this.journey != null && this.journey.run.state().wristBladeDone) {
             this.button("－1", -420.0F, 10.0F, 250.0F, 75.0F, () -> {
                this.storage.roomBaseQuestions = Math.max(1, this.storage.roomBaseQuestions - 1);
@@ -2124,8 +2211,9 @@ public final class Overlay {
                this.partPage++;
             }
          }).enabled = (this.partPage + 1) * 6 < this.catalog.parts.size();
-         this.button("添加词表（系统）", -500.0F, -340.0F, 485.0F, 55.0F, this::beginSystemImport);
-         this.button("考试词库-刷词", 15.0F, -340.0F, 485.0F, 55.0F, () -> {
+         this.button("添加词表（系统）", -500.0F, -340.0F, 320.0F, 55.0F, this::beginSystemImport);
+         this.button("私人仓库", -160.0F, -340.0F, 320.0F, 55.0F, this::openWarehouse);
+         this.button("考试词库-刷词", 180.0F, -340.0F, 320.0F, 55.0F, () -> {
             this.examLibraryBack = Overlay.Mode.PARTS;
             this.change(Overlay.Mode.EXAM_LIBRARY);
          });
@@ -2177,10 +2265,13 @@ public final class Overlay {
                this.chapterPage++;
             }
          }).enabled = (this.chapterPage + 1) * 6 < var49.chapters.size();
-         this.button("上移部分", -500.0F, -340.0F, 235.0F, 55.0F, () -> this.movePart(-1)).enabled = this.selectedPart > 0;
-         this.button("下移部分", -245.0F, -340.0F, 235.0F, 55.0F, () -> this.movePart(1)).enabled = this.selectedPart + 1 < this.catalog.parts.size();
-         this.button("移除部分", 10.0F, -340.0F, 235.0F, 55.0F, () -> this.change(Overlay.Mode.PART_REMOVE));
-         this.button("重学本部分", 265.0F, -340.0F, 235.0F, 55.0F, () -> this.change(Overlay.Mode.RESET));
+         this.button("上移部分", -500.0F, -340.0F, 190.0F, 55.0F, () -> this.movePart(-1)).enabled = this.selectedPart > 0;
+         this.button("下移部分", -300.0F, -340.0F, 190.0F, 55.0F, () -> this.movePart(1)).enabled = this.selectedPart + 1 < this.catalog.parts.size();
+         this.button("移除部分", -100.0F, -340.0F, 190.0F, 55.0F, () -> this.change(Overlay.Mode.PART_REMOVE));
+         this.button("重学本部分", 100.0F, -340.0F, 190.0F, 55.0F, () -> this.change(Overlay.Mode.RESET));
+         this.button("加入仓库", 300.0F, -340.0F, 200.0F, 55.0F, () -> this.change(Overlay.Mode.ARCHIVE_PART));
+      } else if (this.mode == Overlay.Mode.ARCHIVE_PART || this.mode == Overlay.Mode.WAREHOUSE || this.mode == Overlay.Mode.WAREHOUSE_BOOK || this.mode == Overlay.Mode.WAREHOUSE_DELETE || this.mode == Overlay.Mode.DRAGON) {
+         this.layoutCollections();
       } else if (this.mode == Overlay.Mode.WORDS) {
          Chapter var50 = this.catalog.chapters.get(this.selectedChapter);
 
@@ -2425,16 +2516,16 @@ public final class Overlay {
          this.button("重试保存并继续", -240.0F, -260.0F, 480.0F, 85.0F, this.riverRealm::retry);
       } else if (this.mode == Overlay.Mode.REALM) {
          List<AbstractCard> cards = this.riverRealm.realmCards();
-         int pages = Math.max(1, (cards.size() + 11) / 12);
+         int pages = Math.max(1, (cards.size() + 7) / 8);
          this.realmCardPage = Math.max(0, Math.min(this.realmCardPage, pages - 1));
-         int first = this.realmCardPage * 12;
-         for (int i = 0; i < 12 && first + i < cards.size(); i++) {
+         int first = this.realmCardPage * 8;
+         for (int i = 0; i < 8 && first + i < cards.size(); i++) {
             AbstractCard card = cards.get(first + i);
             int column = i % 4;
             int row = i / 4;
             int index = first + i;
-            Overlay.Button button = this.button(this.realmCardLabel(card), -650.0F + column * 330.0F, 145.0F - row * 245.0F,
-               300.0F, 220.0F, () -> this.riverRealm.chooseRealmCard(index));
+            Overlay.Button button = this.button(this.realmCardLabel(card), -690.0F + column * 350.0F, 25.0F - row * 325.0F,
+               330.0F, 300.0F, () -> this.riverRealm.chooseRealmCard(index));
             button.realmCard025 = card;
          }
          if (!cards.isEmpty()) {
@@ -2442,7 +2533,7 @@ public final class Overlay {
             this.button("随机职业牌 " + (this.realmCardPage + 1) + "/" + pages + " · 共 " + cards.size() + " 张", -265.0F, -390.0F, 530.0F, 52.0F, () -> { });
             this.button("下一页", 280.0F, -390.0F, 240.0F, 52.0F, () -> this.realmCardPage++).enabled = this.realmCardPage + 1 < pages;
          }
-         this.button("返回火堆（不消耗行动）", -350.0F, -350.0F, 700.0F, 80.0F, this.riverRealm::leaveRealm);
+         this.button("返回火堆（不消耗行动）", -350.0F, -463.0F, 700.0F, 60.0F, this.riverRealm::leaveRealm);
       } else {
          RiverReview var3 = this.riverRealm.review();
          if (var3 != null) {
@@ -2464,35 +2555,32 @@ public final class Overlay {
          RiverState var2 = this.riverRealm.river();
          if (this.mode == Overlay.Mode.REALM) {
             this.drawRealmBackground(var1);
-            this.fitLabel(var1, "元境 · 从所有角色职业牌中选择一张", 280.0F, 1000.0F, 40.0F, 1.05F, this.palette.HEADING);
-            Texture var5 = RelicArt.texture("realm-large");
-            if (var5 != null) {
-               var1.setColor(Color.WHITE);
-               var1.draw(var5, this.width / 2.0F - 128.0F * this.scale, this.height / 2.0F - 70.0F * this.scale, 256.0F * this.scale, 256.0F * this.scale);
-            }
+            this.fitLabel(var1, "元境 · 从所有角色职业牌中选择一张", 410.0F, 1000.0F, 46.0F, 1.05F, Color.WHITE);
 
             if (this.riverRealm.realmCardChosen()) {
-               this.fitLabel(var1, "已选牌加入手牌 · 本次选择已完成", -300.0F, 1000.0F, 50.0F, 0.94F, this.palette.MINT);
+               this.fitLabel(var1, "本局已领取卡牌", 55.0F, 1000.0F, 50.0F, 0.94F, Color.WHITE);
             } else if (this.riverRealm.realmCards().isEmpty()) {
-               this.fitLabel(var1, "没有读取到可选的职业牌。", -300.0F, 1000.0F, 50.0F, 0.94F, this.palette.ROSE);
-            } else {
-               this.fitLabel(var1, var2.realm ? "已获得遗物“元境”：战斗开始时获得1层仪式。" : "需完整掌握至少16组，并持有“逆流河”。", -300.0F, 1000.0F, 50.0F, 0.94F, this.palette.TEXT);
+               this.fitLabel(var1, "没有读取到可选的职业牌。", 55.0F, 1000.0F, 50.0F, 0.94F, Color.WHITE);
             }
             this.fitLabel(
                var1,
                "当前完整掌握 " + this.riverRealm.completedGroups() + " 组 · " + (var2.owned ? "持有逆流河" : "未持有逆流河") + "\n进入与返回均不消耗火堆行动。",
-               -335.0F,
+               364.0F,
                1000.0F,
                64.0F,
                0.82F,
-               this.palette.MUTED
+               Color.WHITE
             );
          } else {
             RiverReview var3 = this.riverRealm.review();
             if (var3 != null) {
                if ("RESULT".equals(var3.stage)) {
                   this.fitLabel(var1, "记住 " + var3.correct + "/" + var3.questions.size() + " 个词", 240.0F, 1000.0F, 60.0F, 1.2F, this.palette.HEADING);
-                  String var4 = !var2.owned ? "充能低于0，失去“逆流河”。" : (var3.correct < var3.questions.size() ? "本场有错，失去1充能。" : "本场全对，充能不变。");
+                  int mistakes = var3.questions.size() - var3.correct;
+                  String var4 = !var2.owned ? "充能低于0，失去“逆流河”。"
+                     : mistakes == 0 ? "本场全对，充能+1（上限3）。"
+                     : mistakes <= 3 ? "本场错" + mistakes + "词，充能不变。"
+                     : "本场错" + mistakes + "词，失去1充能。";
                   this.fitLabel(
                      var1,
                      var4 + "\n\n" + (var2.owned ? "剩余 " + var2.charges + "/3 充能，本场获得 " + var2.charges + " 点敏捷。" : "本场不获得逆流河敏捷。"),
@@ -2528,11 +2616,26 @@ public final class Overlay {
          }
       }
       if (this.realmBackgroundTexture != null) {
-         batch.setColor(1.0F, 1.0F, 1.0F, 0.78F);
-         batch.draw(this.realmBackgroundTexture, this.width / 2.0F - 535.0F * this.scale, this.height / 2.0F - 300.0F * this.scale,
-            1070.0F * this.scale, 600.0F * this.scale);
+         batch.setColor(Color.WHITE);
+         batch.draw(this.realmBackgroundTexture, this.width / 2.0F - 820.0F * this.scale, this.height / 2.0F - 480.0F * this.scale,
+            1640.0F * this.scale, 960.0F * this.scale);
          batch.setColor(Color.WHITE);
       }
+   }
+
+   private void drawDragonIcon(SpriteBatch batch, Overlay.Button button, boolean pressed) {
+      if (this.dragonTexture == null && Gdx.files != null) {
+         try {
+            this.dragonTexture = new Texture(Gdx.files.internal("vocabularyspire/images/bone-dragon.png"));
+            this.dragonTexture.setFilter(TextureFilter.Linear, TextureFilter.Linear);
+         } catch (RuntimeException ignored) { }
+      }
+      if (this.dragonTexture == null) {
+         this.themedButton(batch, button, pressed);
+         return;
+      }
+      batch.setColor(Color.WHITE);
+      batch.draw(this.dragonTexture, button.x, button.y, button.w, button.h);
    }
 
    private String realmCardLabel(AbstractCard card) {
@@ -2547,7 +2650,7 @@ public final class Overlay {
 
    private void drawRealmCard(SpriteBatch batch, Overlay.Button button, boolean pressed) {
       if (button.realmCard025 == null) return;
-      Object card = button.realmCard025;
+      AbstractCard card = button.realmCard025;
       float x = button.x + button.w / 2.0F;
       float y = button.y + button.h / 2.0F;
       setCardFloat(card, "current_x", x);
@@ -2555,12 +2658,20 @@ public final class Overlay {
       setCardFloat(card, "current_y", y);
       setCardFloat(card, "target_y", y);
       setCardFloat(card, "angle", 0.0F);
-      setCardFloat(card, "drawScale", 0.60F * this.scale * (pressed ? 0.96F : 1.0F));
-      setCardFloat(card, "targetDrawScale", 0.60F * this.scale * (pressed ? 0.96F : 1.0F));
+      float cardScale = 0.56F * this.scale / com.megacrit.cardcrawl.core.Settings.scale * (pressed ? 0.96F : 1.0F);
+      setCardFloat(card, "drawScale", cardScale);
+      setCardFloat(card, "targetDrawScale", cardScale);
+      boolean hideCards = com.megacrit.cardcrawl.core.Settings.hideCards;
       try {
-         card.getClass().getMethod("render", SpriteBatch.class).invoke(card, batch);
+         // Campfire and mobile screens can hide native cards globally.
+         com.megacrit.cardcrawl.core.Settings.hideCards = false;
+         card.unfadeOut();
+         batch.setColor(Color.WHITE);
+         card.render(batch);
       } catch (LinkageError | Exception error) {
          this.themedButton(batch, button, pressed);
+      } finally {
+         com.megacrit.cardcrawl.core.Settings.hideCards = hideCards;
       }
    }
 
@@ -3053,13 +3164,21 @@ public final class Overlay {
       }).sidebar = true;
       this.button("返回游戏", 545.0F, 315.0F, 204.0F, 58.0F, () -> this.change(Overlay.Mode.HIDDEN));
       if (this.mode == Overlay.Mode.SETTINGS) {
-         this.journalRow("急速刷词模式：" + (this.storage.reviewMode ? "开启" : "关闭"), 55.0F, 78.0F, this::toggleReviewMode);
+         GameMode currentMode = this.gameMode();
+         boolean inRun = VocabularySpire.inRun();
+         for (GameMode choice : GameMode.values()) {
+            Overlay.Button modeButton = this.button(choice.label, -47.0F + 264.0F * choice.ordinal(),
+               55.0F, 254.0F, 78.0F, () -> this.selectGameMode(choice));
+            modeButton.selected = choice == currentMode;
+            modeButton.enabled = modeButton.selected || !inRun || (currentMode != GameMode.VANILLA && choice != GameMode.VANILLA);
+         }
          this.journalRow("考试词库-刷词", -35.0F, 78.0F, () -> {
             this.examLibraryBack = Overlay.Mode.SETTINGS;
             this.change(Overlay.Mode.EXAM_LIBRARY);
          });
          this.journalRow("词表管理", -125.0F, 78.0F, this::openLearningContent);
          this.journalRow("试题英文：" + OverlayFonts.label(this.storage.englishTestFont) + " · 点击切换", -215.0F, 78.0F, this::cycleEnglishTestFont);
+         this.button("小骨龙", 596.0F, -380.0F, 146.0F, 110.0F, this::openDragon).dragonIcon = true;
          String[] faces = new String[]{"ROBOTO", "LATO", "LORA"};
             float[] faceX = new float[]{-305.0F, -5.0F, 295.0F};
          for (int i = 0; i < faces.length; i++) {
@@ -3085,9 +3204,12 @@ public final class Overlay {
             this.storage.rooms = !this.storage.rooms;
             this.storage.save();
          });
-         this.journalRow("四级考试设置 · " + this.storage.examInitialFailurePercent + "%", -85.0F, 64.0F, () -> this.change(Overlay.Mode.EXAM_SETTINGS));
-         this.journalRow("生命奖惩比例", -167.0F, 64.0F, () -> this.change(Overlay.Mode.RULES));
-         this.journalRow("房间基础题量：" + this.storage.roomBaseQuestions, -249.0F, 64.0F, () -> this.change(Overlay.Mode.ROOM_SETTINGS));
+         if (!this.vanilla()) {
+            this.journalRow("四级考试设置 · " + this.storage.examInitialFailurePercent + "%", -85.0F, 64.0F, () -> this.change(Overlay.Mode.EXAM_SETTINGS));
+            this.journalRow("生命奖惩比例", -167.0F, 64.0F, () -> this.change(Overlay.Mode.RULES));
+         }
+         this.journalRow("房间基础题量：" + this.storage.roomBaseQuestions, this.vanilla() ? -85.0F : -249.0F, 64.0F,
+            () -> this.change(Overlay.Mode.ROOM_SETTINGS));
       } else {
          this.journalRow("选择词表文件（系统）", 124.0F, 86.0F, this::beginSystemImport);
          this.journalRow("游戏目录 / 其他导入", 19.0F, 86.0F, () -> this.openFolder(this.initialFolder()));
@@ -3105,8 +3227,10 @@ public final class Overlay {
       var4.selected = this.mode == var3;
    }
 
-   private void journalRow(String var1, float var2, float var3, Runnable var4) {
-      this.button(var1, -299.0F, var2, 1048.0F, var3, var4).settingRow = true;
+   private Overlay.Button journalRow(String var1, float var2, float var3, Runnable var4) {
+      Overlay.Button row = this.button(var1, -299.0F, var2, 1048.0F, var3, var4);
+      row.settingRow = true;
+      return row;
    }
 
    private void settingRow(String var1, float var2, Runnable var3) {
@@ -3549,6 +3673,11 @@ public final class Overlay {
    }
 
    private void applyCourse(Course var1) throws IOException {
+      if (this.journey != null) {
+         JourneyRunSave.State captured = this.journey.run.copy();
+         captured.captureMissedWords(this.catalog);
+         if (!Objects.equals(captured.missedWords, this.journey.run.state().missedWords)) this.journey.run.commit(captured);
+      }
       this.storage.installCourse(var1);
       this.acceptCatalog(var1);
    }
@@ -3557,6 +3686,21 @@ public final class Overlay {
       Course previous = this.catalog;
       this.lastImportAppliedToRun = false;
       this.catalog = var1;
+      if (this.scope != null) {
+         Set<String> available = new HashSet<>();
+         for (Chapter chapter : var1.chapters) available.add(chapter.id);
+         Set<String> retained = new HashSet<>(this.scope);
+         retained.retainAll(available);
+         if (!retained.equals(this.scope)) {
+            this.scope = retained;
+            this.session = this.studySession(var1.selected(retained), new Random());
+            this.queue.clear();
+            this.current = null;
+            this.roomChallenge.clear();
+            this.completedReviews.clear();
+            if (this.journey != null && !this.journey.replaceScope(retained)) return;
+         }
+      }
       if (this.scope == null) {
          this.session = new MasterySession(this.catalog, this.progress, new Random());
          this.selectedChapter = 0;
@@ -3582,8 +3726,16 @@ public final class Overlay {
                   this.notice = "新词已保存，但本局选词同步未完成；请先处理存档提示。";
                }
             } else {
-               this.notice = "新词已保存；本局章节进度暂未刷新。";
+               this.scope = updatedScope;
+               this.session = this.studySession(var1.selected(this.scope), new Random());
+               this.lastImportAppliedToRun = this.journey == null || this.journey.includeChapters(added);
             }
+         } else if (!this.session.course.chapters.equals(var1.selected(this.scope).chapters)) {
+            this.session = this.studySession(var1.selected(this.scope), new Random());
+            this.queue.clear();
+            this.current = null;
+            this.roomChallenge.clear();
+            this.completedReviews.clear();
          }
       }
    }
@@ -3592,43 +3744,25 @@ public final class Overlay {
       int var2 = this.selectedPart + var1;
       if (var2 >= 0 && var2 < this.catalog.parts.size()) {
          Course var3 = this.catalog.move(this.selectedPart, var2);
-         if (this.scope != null && !this.activeOrder(this.catalog).equals(this.activeOrder(var3))) {
-            this.showMessage("本局章节顺序已确定，开新局前可调整。", () -> this.change(Overlay.Mode.CHAPTERS));
-         } else {
-            try {
-               this.applyCourse(var3);
-               this.selectedPart = var2;
-               this.chapterPage = 0;
-               this.change(Overlay.Mode.CHAPTERS);
-            } catch (IOException var5) {
-               this.showMessage("调整顺序失败，原词表保留。\n" + var5.getMessage(), () -> this.change(Overlay.Mode.CHAPTERS));
-            }
+         try {
+            this.applyCourse(var3);
+            this.selectedPart = var2;
+            this.chapterPage = 0;
+            this.change(Overlay.Mode.CHAPTERS);
+         } catch (IOException var5) {
+            this.showMessage("调整顺序失败，原词表保留。\n" + var5.getMessage(), () -> this.change(Overlay.Mode.CHAPTERS));
          }
       }
-   }
-
-   private List<String> activeOrder(Course var1) {
-      ArrayList var2 = new ArrayList();
-
-      for (Chapter var3 : var1.chapters) {
-         if (this.scope.contains(var3.id)) {
-            var2.add(var3.id);
-         }
-      }
-
-      return var2;
    }
 
    private void removePart() {
       this.releaseScope022();
-      CoursePart var1 = this.catalog.parts.get(this.selectedPart);
-      if (this.scope != null && var1.chapters.stream().anyMatch(var1x -> this.scope.contains(var1x.id))) {
-         this.showMessage("这个词库已在本局使用，可在开新局前删除。", () -> this.change(Overlay.Mode.CHAPTERS));
-      } else {
+      if (!this.catalog.parts.isEmpty()) {
          try {
             this.applyCourse(this.catalog.remove(this.selectedPart));
             this.selectedPart = Math.max(0, Math.min(this.selectedPart, this.catalog.parts.size() - 1));
             this.partPage = this.selectedPart / 6;
+            if (this.journey != null && this.journey.error() != null) return;
             this.change(Overlay.Mode.PARTS);
          } catch (IOException var3) {
             this.showMessage("移除失败，原词表保留。\n" + var3.getMessage(), () -> this.change(Overlay.Mode.CHAPTERS));
@@ -3639,6 +3773,235 @@ public final class Overlay {
          } catch (IOException e) {
             VocabularySpire.log("prune last run selection", e);
          }
+      }
+   }
+
+   private void openWarehouse() {
+      this.warehouseBack = this.mode;
+      try {
+         this.warehouse = this.storage.loadWarehouse();
+         this.warehousePage = 0;
+         if (!this.storage.warehouseGuideSeen) {
+            this.storage.warehouseGuideSeen = true;
+            this.storage.save();
+            this.showMessage("私人仓库\n在词表详情选择加入仓库，可以复制或移入词表。\n仓库内可重命名、删除、导出文件，或重新导入待学词表开始新一轮学习。历史错词记录会保留。", () -> this.change(Overlay.Mode.WAREHOUSE));
+         } else this.change(Overlay.Mode.WAREHOUSE);
+      } catch (IOException | RuntimeException error) {
+         this.showMessage("无法读取私人仓库：" + error.getMessage(), () -> this.change(this.warehouseBack));
+      }
+   }
+
+   private void archivePart(boolean move) {
+      try {
+         CoursePart part = this.catalog.parts.get(this.selectedPart);
+         Course saved = this.storage.loadWarehouse();
+         if (saved.parts.stream().noneMatch(book -> book.id.equals(part.id))) {
+            ArrayList<CoursePart> parts = new ArrayList<>(saved.parts);
+            parts.add(part);
+            saved = Course.fromParts(parts, saved.legacyFingerprint);
+            this.storage.saveWarehouse(saved);
+         }
+         if (move) this.removePart();
+         else this.showMessage("已复制到私人仓库。", () -> this.change(Overlay.Mode.CHAPTERS));
+      } catch (IOException | RuntimeException error) {
+         this.showMessage("加入仓库失败：" + error.getMessage(), () -> this.change(Overlay.Mode.CHAPTERS));
+      }
+   }
+
+   private void deleteWarehousePart() throws IOException {
+      ArrayList<CoursePart> parts = new ArrayList<>(this.warehouse.parts);
+      parts.remove(this.warehouseSelection);
+      Course updated = Course.fromParts(parts, this.warehouse.legacyFingerprint);
+      this.storage.saveWarehouse(updated);
+      this.warehouse = updated;
+   }
+
+   private void renameWarehousePart() {
+      if (this.warehouseRenamePending || Gdx.input == null) return;
+      CoursePart part = this.warehouse.parts.get(this.warehouseSelection);
+      this.warehouseRenamePending = true;
+      com.badlogic.gdx.Input.TextInputListener listener = new com.badlogic.gdx.Input.TextInputListener() {
+         public void input(String name) {
+            finish(name);
+         }
+         public void canceled() { finish(null); }
+         private void finish(String name) {
+            Runnable apply = () -> {
+               warehouseRenamePending = false;
+               if (name != null) applyWarehouseRename(part.id, name);
+            };
+            if (Gdx.app == null) apply.run(); else Gdx.app.postRunnable(apply);
+         }
+      };
+      try {
+         if (this.desktopHost) {
+            Class.forName("vocabularyspire.DesktopFileDialogs")
+               .getMethod("editWarehouseName", String.class, com.badlogic.gdx.Input.TextInputListener.class)
+               .invoke(null, part.name, listener);
+         } else {
+            Gdx.input.getTextInput(listener, "重命名词表", part.name, "请输入名称");
+         }
+      } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+         this.warehouseRenamePending = false;
+         VocabularySpire.log("warehouse name dialog", error);
+         this.showMessage("无法打开重命名输入框。", () -> this.change(Overlay.Mode.WAREHOUSE_BOOK));
+      }
+   }
+
+   private void applyWarehouseRename(String id, String name) {
+      Overlay.Mode returnMode = this.mode;
+      String selectedId = this.warehouseSelection < this.warehouse.parts.size()
+         ? this.warehouse.parts.get(this.warehouseSelection).id : null;
+      if (name.codePoints().allMatch(value -> Character.isWhitespace(value) || Character.isSpaceChar(value)
+            || Character.isISOControl(value))) {
+         this.showMessage("请输入非空白的词表名称。", () -> {
+            this.change(returnMode);
+            if (returnMode == Overlay.Mode.WAREHOUSE_BOOK && id.equals(selectedId)) this.renameWarehousePart();
+         });
+         return;
+      }
+      try {
+         Course latest = this.storage.loadWarehouse();
+         ArrayList<CoursePart> parts = new ArrayList<>(latest.parts);
+         int target = warehouseIndex(parts, id);
+         if (target < 0) throw new IOException("仓库中已无此词表");
+         CoursePart part = parts.get(target);
+         parts.set(target, new CoursePart(part.id, name, part.fingerprint, part.scoped, part.chapters));
+         Course updated = Course.fromParts(parts, latest.legacyFingerprint);
+         this.storage.saveWarehouse(updated);
+         this.warehouse = updated;
+         int selected = warehouseIndex(parts, selectedId);
+         this.warehouseSelection = selected < 0 ? target : selected;
+      } catch (IOException | RuntimeException error) {
+         this.showMessage("重命名失败：" + error.getMessage(), () -> this.change(returnMode));
+      }
+   }
+
+   private static int warehouseIndex(List<CoursePart> parts, String id) {
+      for (int index = 0; index < parts.size(); index++) {
+         if (parts.get(index).id.equals(id)) return index;
+      }
+      return -1;
+   }
+
+   private void restoreWarehousePart() {
+      try {
+         CoursePart saved = this.warehouse.parts.get(this.warehouseSelection);
+         CoursePart active = this.catalog.parts.stream().filter(part -> part.id.equals(saved.id)).findFirst().orElse(null);
+         Course target = Course.fromParts(Collections.singletonList(active == null ? saved : active), this.catalog.legacyFingerprint);
+         Properties priorProgress = this.progress.properties();
+         this.progress.resetStreaks(target);
+         try {
+            this.storage.saveProgress(this.progress);
+         } catch (IOException error) {
+            this.progress = MasteryProgress.from(priorProgress);
+            this.progress.reviewMode(this.gameMode() == GameMode.REVIEW);
+            this.refreshLearning();
+            throw error;
+         }
+         if (this.isolatedStudy() && !this.journey.restartChapterStudy(target, false)) return;
+         if (active == null) {
+            ArrayList<CoursePart> parts = new ArrayList<>(this.catalog.parts);
+            parts.add(saved);
+            this.applyCourse(Course.fromParts(parts, this.catalog.legacyFingerprint));
+         } else {
+            this.includeExistingPartInCurrentRun(active);
+            this.refreshLearning();
+         }
+         if (this.journey != null && this.journey.error() != null) return;
+         this.showMessage("已导入待学词表，开始新一轮学习。历史记录已保留。", () -> this.change(Overlay.Mode.WAREHOUSE_BOOK));
+      } catch (IOException | RuntimeException error) {
+         this.showMessage("导入失败：" + error.getMessage(), () -> this.change(Overlay.Mode.WAREHOUSE_BOOK));
+      }
+   }
+
+   private void exportCollection(Course course, CoursePart part, Overlay.Mode returnMode) {
+      try {
+         WordbookExport file = WordbookExport.write(this.storage.directory, course, Collections.singleton(part.id)).get(0);
+         this.openWordbookExport(file);
+         this.exportReturn = returnMode;
+      } catch (IOException | RuntimeException error) {
+         this.showMessage("导出失败：" + error.getMessage(), () -> this.change(returnMode));
+      }
+   }
+
+   private void openDragon() {
+      try {
+         BoneDragonStore store = this.storage.boneDragon();
+         if (this.journey != null) {
+            JourneyRunSave.State state = this.journey.run.state();
+            state.captureMissedWords(this.catalog);
+            store.observe(state);
+         }
+         this.dragonEntries = store.entries();
+         this.dragonPage = 0;
+         this.change(Overlay.Mode.DRAGON);
+      } catch (IOException | RuntimeException error) {
+         this.showMessage("小骨龙收藏读取失败：" + error.getMessage());
+      }
+   }
+
+   private void exportDragon(boolean toCourse) {
+      try {
+         List<Word> words = new ArrayList<>();
+         for (BoneDragonStore.Entry entry : this.dragonEntries) words.add(entry.word());
+         if (words.isEmpty()) return;
+         Course book = WordGroups.book("小骨龙错词", "bone-dragon:" + Chapter.hash(WordLists.serialize(words)), words);
+         if (toCourse) {
+            this.applyCourse(this.catalog.append(book, "小骨龙错词"));
+            this.showMessage("已导出 " + words.size() + " 词到待学词表，每20词一组。", () -> this.change(Overlay.Mode.DRAGON));
+         } else this.exportCollection(book, book.parts.get(0), Overlay.Mode.DRAGON);
+      } catch (IOException | RuntimeException error) {
+         this.showMessage("导出失败：" + error.getMessage(), () -> this.change(Overlay.Mode.DRAGON));
+      }
+   }
+
+   private void layoutCollections() {
+      if (this.mode == Overlay.Mode.ARCHIVE_PART) {
+         this.button("复制到仓库 · 保留待学词表", -500, 85, 1000, 85, () -> this.archivePart(false));
+         this.button("移入仓库 · 从待学词表移除", -500, -25, 1000, 85, () -> this.archivePart(true));
+         this.button("取消", -250, -315, 500, 65, () -> this.change(Overlay.Mode.CHAPTERS));
+      } else if (this.mode == Overlay.Mode.WAREHOUSE) {
+         this.warehousePage = Math.max(0, Math.min(this.warehousePage, (this.warehouse.parts.size() - 1) / 5));
+         for (int row = 0; row < 5 && this.warehousePage * 5 + row < this.warehouse.parts.size(); row++) {
+            int index = this.warehousePage * 5 + row;
+            CoursePart part = this.warehouse.parts.get(index);
+            this.button(shorten(part.name, 32) + " · " + part.chapters.size() + "章 · " + part.totalWords + "词", -500, 200 - row * 70, 1000, 60, () -> {
+               this.warehouseSelection = index;
+               this.change(Overlay.Mode.WAREHOUSE_BOOK);
+            });
+         }
+         this.button("上一页", -500, -215, 220, 55, () -> this.warehousePage--).enabled = this.warehousePage > 0;
+         this.button("下一页", 280, -215, 220, 55, () -> this.warehousePage++).enabled = (this.warehousePage + 1) * 5 < this.warehouse.parts.size();
+         this.button("返回", -250, -325, 500, 65, () -> this.change(this.warehouseBack));
+      } else if (this.mode == Overlay.Mode.WAREHOUSE_BOOK) {
+         this.button("导入待学词表（新一轮）", -500, 85, 1000, 78, this::restoreWarehousePart);
+         this.button("导出文件", -500, -5, 485, 78, () -> this.exportCollection(this.warehouse, this.warehouse.parts.get(this.warehouseSelection), Overlay.Mode.WAREHOUSE_BOOK));
+         this.button("重命名", 15, -5, 485, 78, this::renameWarehousePart);
+         this.button("删除仓库词表", -500, -95, 1000, 78, () -> this.change(Overlay.Mode.WAREHOUSE_DELETE));
+         this.button("返回仓库", -250, -325, 500, 65, () -> this.change(Overlay.Mode.WAREHOUSE));
+      } else if (this.mode == Overlay.Mode.WAREHOUSE_DELETE) {
+         this.button("确认删除", 20, -260, 400, 80, () -> {
+            try { this.deleteWarehousePart(); this.change(Overlay.Mode.WAREHOUSE); }
+            catch (IOException | RuntimeException error) { this.showMessage("删除失败：" + error.getMessage(), () -> this.change(Overlay.Mode.WAREHOUSE_BOOK)); }
+         });
+         this.button("取消", -420, -260, 400, 80, () -> this.change(Overlay.Mode.WAREHOUSE_BOOK));
+      } else {
+         this.dragonPage = Math.max(0, Math.min(this.dragonPage, (this.dragonEntries.size() - 1) / 5));
+         for (int row = 0; row < 5 && this.dragonPage * 5 + row < this.dragonEntries.size(); row++) {
+            BoneDragonStore.Entry entry = this.dragonEntries.get(this.dragonPage * 5 + row);
+            this.button(shorten(entry.english, 22) + " · " + shorten(entry.meaning, 18) + " · 错 " + entry.errors + " 次", -500, 200 - row * 70, 795, 60,
+               () -> this.showMessage(entry.english + "\n\n" + entry.meaning, () -> this.change(Overlay.Mode.DRAGON)));
+            this.button("删除", 310, 200 - row * 70, 190, 60, () -> {
+               try { this.storage.boneDragon().remove(entry); this.dragonEntries = this.storage.boneDragon().entries(); }
+               catch (IOException error) { this.showMessage("删除失败：" + error.getMessage(), () -> this.change(Overlay.Mode.DRAGON)); }
+            });
+         }
+         this.button("上一页", -500, -187, 220, 55, () -> this.dragonPage--).enabled = this.dragonPage > 0;
+         this.button("下一页", 280, -187, 220, 55, () -> this.dragonPage++).enabled = (this.dragonPage + 1) * 5 < this.dragonEntries.size();
+         this.button("导出到待学词表", -500, -250, 490, 55, () -> this.exportDragon(true)).enabled = !this.dragonEntries.isEmpty();
+         this.button("导出文件", 10, -250, 490, 55, () -> this.exportDragon(false)).enabled = !this.dragonEntries.isEmpty();
+         this.button("返回学习设置", -250, -325, 500, 55, () -> this.change(Overlay.Mode.SETTINGS));
       }
    }
 
@@ -3693,7 +4056,19 @@ public final class Overlay {
    private void restartReviewSweep() {
       if (this.reviewCompletionMessage()) {
          if (this.isolatedStudy()) {
-            if (this.journey.restartChapterStudy(this.session.course, true)) this.startReviewSweep();
+            Properties previous = this.progress.properties();
+            this.progress.resetReviewSweep(this.session.course);
+            try {
+               this.storage.saveProgress(this.progress);
+               if (!this.journey.restartChapterStudy(this.session.course, true)) return;
+               this.refreshLearning();
+               this.startReviewSweep();
+            } catch (IOException error) {
+               this.progress = MasteryProgress.from(previous);
+               this.progress.reviewMode(this.gameMode() == GameMode.REVIEW);
+               this.refreshLearning();
+               this.showMessage("无法保存新一轮进度，请重试。", this::showReviewCompletion);
+            }
             return;
          }
          Properties var1 = this.progress.properties();
@@ -3703,7 +4078,7 @@ public final class Overlay {
             this.storage.saveProgress(this.progress);
          } catch (IOException var3) {
             this.progress = MasteryProgress.from(var1);
-            this.progress.reviewMode(this.storage.reviewMode);
+            this.progress.reviewMode(this.gameMode() == GameMode.REVIEW);
             this.session = new MasterySession(this.session.course, this.progress, new Random());
             this.showMessage("无法保存新一轮进度，原记录已保留。\n" + var3.getMessage(), this::showReviewCompletion);
             return;
@@ -3741,7 +4116,7 @@ public final class Overlay {
          this.storage.saveProgress(this.progress);
       } catch (IOException var3) {
          this.progress = MasteryProgress.from(var1);
-         this.progress.reviewMode(this.storage.reviewMode);
+         this.progress.reviewMode(this.gameMode() == GameMode.REVIEW);
          this.session = this.studySession(this.catalog.selected(this.scope), new Random());
          this.showMessage("无法保存，原进度已保留。\n" + var3.getMessage(), () -> this.change(Overlay.Mode.CHAPTERS));
          return;
@@ -3856,8 +4231,8 @@ public final class Overlay {
 
    private void wordStats(SpriteBatch var1, String var2, boolean var3) {
       MasteryProgress.Record var4 = this.progress.get(var2);
+      boolean vanilla = this.vanilla();
       StudyHealthRules var5 = this.activeRules();
-      int var6 = var3 ? 0 : (this.journey != null ? this.journey.nextLoss(var2) : var5.nextLoss(var5.consecutive ? var4.failureStreak : var4.forgotten));
       boolean perRun = this.isolatedStudy();
       JourneyRunSave.State runState = perRun ? this.journey.run.state() : null;
       int streak = perRun ? Math.max(0, runState.streak(var2)) : var4.streak;
@@ -3876,13 +4251,15 @@ public final class Overlay {
       );
       this.centered(
          var1,
-         (perRun ? "本局错误 " : "累计错误 ") + misses + (var5.consecutive ? " / 连错 " + consecutiveMisses : ""),
-         var7 + 350.0F * this.scale,
+         (perRun ? "本局错误 " : "累计错误 ") + misses + (!vanilla && var5.consecutive ? " / 连错 " + consecutiveMisses : ""),
+         var7 + (vanilla ? 780.0F : 350.0F) * this.scale,
          this.height / 2.0F + 89.0F * this.scale,
          420.0F * this.scale,
          0.82F,
          this.palette.TEXT
       );
+      if (vanilla) return;
+      int var6 = var3 ? 0 : (this.journey != null ? this.journey.nextLoss(var2) : var5.nextLoss(var5.consecutive ? var4.failureStreak : var4.forgotten));
       this.centered(
          var1,
          this.mode == Overlay.Mode.RIVER_CHECK ? "本次无生命奖惩" : "下次错扣 " + var6 + " 点上限",
@@ -4046,7 +4423,7 @@ public final class Overlay {
 
       try {
          this.reportExport = false;
-         StudyExport.Snapshot var1 = this.storage.reviewMode
+         StudyExport.Snapshot var1 = this.progress.reviewMode()
             ? StudyExport.reviewSnapshot(this.catalog, this.progress)
             : StudyExport.snapshot(this.catalog, this.progress);
          File var2 = var1.write(this.storage.directory);
@@ -4228,6 +4605,8 @@ public final class Overlay {
                   this.drawDeathChoice024(var1);
                } else if (this.mode == Overlay.Mode.CHALLENGE && this.challenge != null && this.challenge.error() == null && this.challenge.opening()) {
                   this.drawOpeningScene025(var1);
+               } else if (this.mode == Overlay.Mode.REALM && this.riverRealm.error() == null) {
+                  // The realm background itself is drawn behind its controls.
                } else if (this.mode == Overlay.Mode.GUIDE) {
                   this.panel(var1, -870.0F, -500.0F, 1740.0F, 1000.0F);
                 } else if (this.mode == Overlay.Mode.RULES) {
@@ -4251,7 +4630,7 @@ public final class Overlay {
                   var18 = var10003;
                   String var43 = var262;
                   boolean var24 = this.mode == Overlay.Mode.CHALLENGE && this.challenge != null && this.challenge.error() == null && this.challenge.opening();
-                  if (this.mode != Overlay.Mode.GUIDE && !var24 || !var43.equals(this.screenTitle())) {
+                  if (this.mode != Overlay.Mode.REALM && (this.mode != Overlay.Mode.GUIDE && !var24 || !var43.equals(this.screenTitle()))) {
                      if (this.mode == Overlay.Mode.DEATH_CHECK
                         && this.journey != null
                         && this.journey.error() == null
@@ -4418,7 +4797,8 @@ public final class Overlay {
                var1,
                this.courseStatus(),
                this.roomChallenge.active()
-                  ? "本次错误 " + this.roomChallenge.mistakes() + " · 结算扣 " + this.roomChallenge.hpLoss() + " 点生命"
+                  ? "本次错误 " + this.roomChallenge.mistakes()
+                     + (this.vanilla() ? "" : " · 结算扣 " + this.roomChallenge.hpLoss() + " 点生命")
                   : "先回想词义，再揭晓核对" + (this.queue.size() > 0 ? " · 待复习 " + this.queue.size() : "")
             );
             this.english(var1, this.current.english);
@@ -4568,7 +4948,7 @@ public final class Overlay {
             this.label(
                var1,
                this.wordbookExport != null ? shorten(this.wordbookExport.name, 44)
-                  : this.screeningExport ? "仅本轮点了没有记住的词" : (this.reportExport ? "本局学习报告（独立保存）" : (this.storage.reviewMode ? "仅导出累计错误单词" : "错误最多的词排在前面")),
+                  : this.screeningExport ? "仅本轮点了没有记住的词" : (this.reportExport ? "本局学习报告（独立保存）" : (this.progress.reviewMode() ? "仅导出累计错误单词" : "错误最多的词排在前面")),
                285.0F,
                1040.0F,
                0.95F,
@@ -4714,7 +5094,17 @@ public final class Overlay {
                this.label(var1, "若文件窗口被游戏遮住，请按 Alt+Tab 切换。", -110.0F, 980.0F, 0.72F, this.palette.MUTED);
             }
          } else if (this.mode != Overlay.Mode.ROOM_CHOICE) {
-            if (this.mode == Overlay.Mode.PARTS) {
+            if (this.mode == Overlay.Mode.WAREHOUSE && this.warehouse.parts.isEmpty()) {
+               this.label(var1, "仓库暂无词表\n可在词表详情选择加入仓库", 105.0F, 980.0F, 0.9F, this.palette.MUTED);
+            } else if (this.mode == Overlay.Mode.WAREHOUSE_BOOK || this.mode == Overlay.Mode.WAREHOUSE_DELETE) {
+               CoursePart book = this.warehouse.parts.get(this.warehouseSelection);
+               this.fitLabel(var1, book.name + " · " + book.chapters.size() + "章 · " + book.totalWords + "词", 270.0F, 980.0F, 48.0F, 0.9F, this.palette.TEXT);
+               if (this.mode == Overlay.Mode.WAREHOUSE_DELETE) {
+                  this.label(var1, "确认删除此仓库词表？", 100.0F, 980.0F, 1.0F, this.palette.TEXT);
+               }
+            } else if (this.mode == Overlay.Mode.DRAGON && this.dragonEntries.isEmpty()) {
+               this.label(var1, "暂无错词收藏\n本局第5次答错时，小骨龙会自动收录。", 110.0F, 980.0F, 0.9F, this.palette.MUTED);
+            } else if (this.mode == Overlay.Mode.PARTS) {
                String var266 = this.catalog.parts.size()
                   + "部分 · 合计"
                   + this.catalog.chapters.size()
@@ -4841,6 +5231,8 @@ public final class Overlay {
                   boolean var88 = var40 == this.pressed;
                   if (var41.guideTile025) {
                      this.drawGuideTile025(var1, var41, var88);
+                  } else if (var41.dragonIcon) {
+                     this.drawDragonIcon(var1, var41, var88);
                   } else if (var41.fontPreview025 != null) {
                      this.drawEnglishFontPreview(var1, var41, var88);
                   } else if (var41.realmCard025 != null) {
@@ -4857,6 +5249,7 @@ public final class Overlay {
             }
          }
       this.drawPlayGuideFloat(var1);
+      this.drawRelicNotice(var1);
       } finally {
          this.font = var2;
          this.unscaledCapHeight = var3;
@@ -5001,6 +5394,16 @@ public final class Overlay {
                return this.messageTitle;
             case PARTS:
                return "词表管理";
+            case ARCHIVE_PART:
+               return "加入私人仓库";
+            case WAREHOUSE:
+               return "私人仓库";
+            case WAREHOUSE_BOOK:
+               return "仓库词表";
+            case WAREHOUSE_DELETE:
+               return "删除仓库词表";
+            case DRAGON:
+               return "小骨龙 · 错词收藏";
             case PART_REMOVE:
                return "移除词表";
             case CHAPTERS:
@@ -5263,6 +5666,15 @@ public final class Overlay {
          this.rect(var1, var2, this.height / 2.0F + 170.0F * this.scale, 1048.0F * this.scale, 3.0F * this.scale, this.palette.LINE);
          if (var5 > 0.0F) {
             this.rect(var1, var2, this.height / 2.0F + 170.0F * this.scale, 1048.0F * this.scale * var5, 3.0F * this.scale, this.palette.LEAF);
+         }
+         boolean inRun = VocabularySpire.inRun();
+         this.buttonText(var1, "游戏模式", var2 + 12.0F * this.scale,
+            this.height / 2.0F + (inRun ? 107.0F : 94.0F) * this.scale,
+            230.0F * this.scale, 1.18F, this.palette.TEXT, 8);
+         if (inRun) {
+            this.buttonText(var1, "原版仅局外切换", var2 + 12.0F * this.scale,
+               this.height / 2.0F + 72.0F * this.scale,
+               230.0F * this.scale, 0.63F, this.palette.MUTED, 8);
          }
          this.drawEnglishFontPreview(var1);
       }
@@ -5723,7 +6135,7 @@ public final class Overlay {
             }
          }
 
-         boolean var7 = var4.startsWith("本局暂停查词：") || var4.startsWith("出牌查词：") || var4.startsWith("进房挑战：") || var4.startsWith("急速刷词模式：");
+         boolean var7 = var4.startsWith("本局暂停查词：") || var4.startsWith("出牌查词：") || var4.startsWith("进房挑战：");
          boolean var8 = this.mode == Overlay.Mode.EXAM && (var4.startsWith("攻击 ") || var4.startsWith("格挡 "));
          boolean var9 = var2.primary || var4.equals("揭晓中文") || var4.equals("继续") || var4.startsWith("重试") || var4.startsWith("开始") || var4.startsWith("确认结果");
          boolean var10 = var9 || var5 || var2.selected;
@@ -6202,6 +6614,20 @@ public final class Overlay {
          var6 -= 48.0F;
       }
 
+      for (String[][] table : new String[][][] {GuideContent025.table(var4), GuideContent025.summaryComparison(var4)}) {
+         if (table == null) continue;
+         float left = this.width / 2.0F - 165.0F * var2;
+         float cell = 930.0F * var2 / table[0].length;
+         for (int row = 0; row < table.length; row++) {
+            float y = this.height / 2.0F + var6 * var2;
+            this.rect(var1, left, y - 35 * var2, 930 * var2, 42 * var2, row == 0 ? this.palette.INSET : this.palette.PAPER);
+            for (int column = 0; column < table[row].length; column++) {
+               this.buttonText(var1, table[row][column], left + column * cell + 8 * var2, y, cell - 16 * var2, .82F, this.palette.TEXT, 8);
+            }
+            var6 -= 44;
+         }
+      }
+
       this.buttonText(
          var1, GuideContent025.TIPS[var4], this.width / 2.0F - 165.0F * var2, this.height / 2.0F - 310.0F * var2, 930.0F * var2, 0.78F, this.palette.MUTED, 8
       );
@@ -6411,6 +6837,7 @@ public final class Overlay {
       boolean questionNav;
       boolean speakerButton;
       boolean settingRow;
+      boolean dragonIcon;
       boolean primary;
       boolean sidebar;
       int notebookIndex;
@@ -6456,6 +6883,11 @@ public final class Overlay {
       BROWSER,
       MESSAGE,
       PARTS,
+      ARCHIVE_PART,
+      WAREHOUSE,
+      WAREHOUSE_BOOK,
+      WAREHOUSE_DELETE,
+      DRAGON,
       PART_REMOVE,
       CHAPTERS,
       WORDS,

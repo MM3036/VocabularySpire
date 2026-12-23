@@ -19,7 +19,9 @@ final class ChallengeController {
     }
     private JourneyRunSave.State state() { return pending == null ? run.state() : pending; }
     ProtectedRestReview review() { return state().restReview; }
-    boolean opening() { return state().challengeEnabled && state().challengeChoice == null; }
+    boolean opening() {
+        return run.gameMode() != GameMode.VANILLA && state().challengeEnabled && state().challengeChoice == null;
+    }
     boolean ownsFlow() { return error != null || opening() || activeHere && review() != null && review().active(); }
     String error() { return error; }
     void reset() { boundPlayer = lastRestEffect = pigPlayer = null; appliedChoice = error = null; pending = null; activeHere = syncGrades = giftApplied = wristApplied = pigHealthApplied = false; pigLoadGeneration = -1; ui.closeChallenge(); }
